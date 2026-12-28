@@ -14,6 +14,8 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 USERS = "/etc/face-unlock/users"
 DIM = 128
 MATCH = 0.50      # cosine similarity needed to count as you
+CLEAR = 0.62      # a clear match...
+CLEAR_FRAMES = 2  # ...needs only this many frames
 SAME = 0.36       # below this in any frame, the attempt starts over
 GOOD_FRAMES = 5   # frames that must reach MATCH...
 WINDOW = 8        # ...among this many latest frames
@@ -69,6 +71,11 @@ class Engine:
         v = self.rec.feature(self.rec.alignCrop(frame, face)).flatten()
         return v / max(np.linalg.norm(v), 1e-6)
 
+    def warm_up(self):
+        """The first run is slower than the rest; get it over with before anyone waits."""
+        self.find(np.zeros((480, 640, 3), np.uint8))
+        self.rec.feature(np.zeros((112, 112, 3), np.uint8))
+
 
 def turn(face):
     """Nose position along the eye line, in eye distances. 0 = facing the camera."""
@@ -101,17 +108,17 @@ class Check:
         if score < SAME:
             self.hits = []
             return "nomatch"
-        self.hits = self.hits[1 - WINDOW:] + [score >= MATCH]
-        return "done" if sum(self.hits) >= GOOD_FRAMES else "match"
+        self.hits = self.hits[1 - WINDOW:] + [score]
+        sure = sum(s >= CLEAR for s in self.hits) >= CLEAR_FRAMES
+        return "done" if sure or sum(s >= MATCH for s in self.hits) >= GOOD_FRAMES else "match"
 
 
 class Camera:
     def __init__(self):
-        self.c = cv2.VideoCapture(camera_path(), cv2.CAP_V4L2)
-        self.c.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-        self.c.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-        self.c.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-        self.c.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        # All settings in one go: changing them afterwards restarts the camera each time
+        self.c = cv2.VideoCapture(camera_path(), cv2.CAP_V4L2, [
+            cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"), cv2.CAP_PROP_FRAME_WIDTH, 640,
+            cv2.CAP_PROP_FRAME_HEIGHT, 480, cv2.CAP_PROP_BUFFERSIZE, 1])
         if not self.c.isOpened():
             raise OSError("camera unavailable")
 

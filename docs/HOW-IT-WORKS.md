@@ -28,15 +28,19 @@ cosmic-greeter.service
        └─ greetd
             ├─ login-screen → cosmic-comp → session/cosmic-greeter     runs as the user cosmic-greeter
             │                                 │ /run/face-unlock/login.sock
-            │                                 └─ face-unlock-login@.service: scan --login    root
+            │                                 └─ face-unlock-login.service: scan --login     root
             └─ PAM service face-unlock-login
                  ├─ login-ticket              accepts the scanner's ticket once
                  └─ @include cosmic-greeter   otherwise the password, as always
 ```
 
+`cosmic-greeter.service` starts the scanner service at the same time as the login page. It loads the models and, after switching on the computer, opens the camera. Then it waits for a visitor on the socket. It ends after a successful scan or after 60 seconds without a visitor, and the socket starts it again when needed.
+
 1. The login page connects to the socket and sends the name of the selected user.
 2. The scanner sends pictures and text, as on the lock screen. When it recognises the user, it writes `/run/face-unlock/ticket-<user>` and sends `U`.
 3. The login page cancels the waiting password prompt and starts a new sign-in. PAM calls `login-ticket`, which deletes the ticket and accepts it if it is at most 15 seconds old. No prompt appears and the session starts.
+
+`login-screen` runs the display program (`cosmic-comp`) and `login-page` inside it. When the page has closed, the display program gets 0.4 seconds to end by itself and is then stopped. Without this, a crash there makes greetd wait 10 seconds before it opens the session.
 
 The login page is not trusted: it can ask for a scan, but it cannot write a ticket. `login-service` notes each start in `/run/face-unlock/starts`. From the third start within a minute it uses the original login page.
 
@@ -76,8 +80,9 @@ One trap for anyone changing the layout: `Column::push` in libcosmic's iced drop
 | Setting in `core.py` | Value | Meaning |
 | --- | --- | --- |
 | `MATCH` | 0.50 | A frame counts as you from here. OpenCV's own suggestion for SFace is 0.363; this is stricter. |
+| `CLEAR`, `CLEAR_FRAMES` | 0.62, 2 | With this many very clear frames, you are recognised at once. |
 | `SAME` | 0.36 | Below this, all counted frames are dropped. |
-| `GOOD_FRAMES`, `WINDOW` | 5 of 8 | This many of the latest frames must match. |
+| `GOOD_FRAMES`, `WINDOW` | 5 of 8 | Otherwise this many of the latest frames must match. |
 
 A face that jumps to another place in the picture also starts the count again.
 
@@ -96,7 +101,7 @@ The constants at the top of `scan` control when the camera runs:
 | Setting | Value | Meaning |
 | --- | --- | --- |
 | `LEFT` | 1.5 s | No face for this long after locking: you have walked away, start watching for your return |
-| `SETTLE` | 3 s | Ignore activity this soon after locking |
+| `SETTLE` | 1.5 s | Ignore activity this soon after locking |
 | `IDLE` | 60 s | Camera off after this long without a face |
 | `WRONG` | 8 s | A non-matching face for this long is one failed round |
 | `UNSURE` | 0.4 | An unclear face counts this much of a non-matching one |

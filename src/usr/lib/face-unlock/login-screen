@@ -1,4 +1,20 @@
 #!/bin/sh
-# The same as Pop!_OS's cosmic-greeter-start, with the face unlock version of the login screen.
+# Pop!_OS's cosmic-greeter-start, with the face unlock version of the login screen, and without
+# waiting for cosmic-comp once the login screen is done: when it crashes while closing, writing
+# the crash report would keep the user waiting for 10 seconds.
 rm -rf /run/cosmic-greeter/cosmic/com.system76.CosmicSettingsDaemon/v1/* > /dev/null 2>&1
-exec cosmic-comp /usr/lib/face-unlock/session/cosmic-greeter > /dev/null 2>&1
+lib=${FACE_UNLOCK_LIB:-/usr/lib/face-unlock}; dir=${XDG_RUNTIME_DIR:-/tmp}
+# Wake the scanner, so that it is loaded before the login screen appears
+/usr/bin/python3 -I -c 'import socket; socket.socket(socket.AF_UNIX).connect("/run/face-unlock/login.sock")' > /dev/null 2>&1 &
+FACE_UNLOCK_DONE=$dir/face-unlock-done.$$; export FACE_UNLOCK_DONE
+rm -f "$FACE_UNLOCK_DONE"
+mkfifo -m 600 "$FACE_UNLOCK_DONE" || exec cosmic-comp "$lib/session/cosmic-greeter" > /dev/null 2>&1
+cosmic-comp "$lib/login-page" > /dev/null 2>&1 &
+comp=$!
+trap 'kill $comp 2>/dev/null' TERM HUP INT
+trap 'exit 0' USR1
+( read -r _ < "$FACE_UNLOCK_DONE"; sleep 0.4; kill -KILL $comp; sleep 0.3; kill -USR1 $$ ) > /dev/null 2>&1 &
+watch=$!
+wait $comp; code=$?
+kill $watch 2>/dev/null; rm -f "$FACE_UNLOCK_DONE"
+exit $code

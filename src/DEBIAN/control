@@ -1,5 +1,5 @@
 Package: face-unlock
-Version: 2.3.0
+Version: 2.4.0
 Architecture: amd64
 Maintainer: AldenDana <AldenDana@users.noreply.github.com>
 Homepage: https://github.com/AldenDana/cosmic-face-unlock

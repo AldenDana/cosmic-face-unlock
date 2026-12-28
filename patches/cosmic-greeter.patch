@@ -163,7 +163,7 @@ index 0000000..f20d2d4
 +    recognised
 +}
 diff --git a/src/greeter.rs b/src/greeter.rs
-index 8847bcd..b8406fd 100644
+index 8847bcd..724d72e 100644
 --- a/src/greeter.rs
 +++ b/src/greeter.rs
 @@ -3,6 +3,7 @@
@@ -365,15 +365,19 @@ index 8847bcd..b8406fd 100644
                      let data_idx = self
                          .flags
                          .user_datas
-@@ -1624,6 +1729,7 @@ impl cosmic::Application for App {
+@@ -1624,6 +1729,11 @@ impl cosmic::Application for App {
                  self.send_request(Request::PostAuthMessageResponse { response: None });
              }
              Message::Login => {
-+                self.stop_face();
++                // Only stop the scanner. Changing the picture now would draw a new frame while
++                // cosmic-comp shuts down, which can crash it and hold up the session
++                if let Some((_, handle)) = &self.face_task {
++                    handle.abort();
++                }
                  self.common.prompt_opt = None;
                  self.common.error_opt = None;
                  self.authenticating = false;
-@@ -2022,6 +2128,12 @@ impl cosmic::Application for App {
+@@ -2022,6 +2132,12 @@ impl cosmic::Application for App {
                  | iced::Event::Window(window::Event::Opened { size, .. }) => {
                      Some(Message::RepositionMenu(id, size))
                  }

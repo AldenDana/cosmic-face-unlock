@@ -2,8 +2,8 @@
 """Watches for the user and draws the scanning picture.
 
 scan          started by the lock screen, runs as the user. Exits with 0 only after a matching face.
-scan --login  started by systemd for the login screen, runs as root on a socket that only the login
-              screen may open. The first line is the user name. A matching face leaves a ticket
+scan --login  started by systemd before the login screen, so that it is loaded in time. Runs as root
+              on a socket that only the login screen may open. The first line of a visit is the user name. A matching face leaves a ticket
               that login-ticket (PAM) accepts once, within a few seconds.
 
 stdout: messages of 1 type byte + 4 length bytes + data (F picture, T text, H hide, U recognised).
@@ -20,10 +20,11 @@ import time
 ENABLED = "/etc/face-unlock/enabled"
 RUN = "/run/face-unlock"
 LEFT = 1.5        # no face for this long: the user walked away after locking
-SETTLE = 3.0      # ignore activity this soon after locking (the shortcut itself)
+SETTLE = 1.5      # ignore activity this soon after locking (the shortcut itself)
 IDLE = 60.0       # stop the camera after this long without a face
 WRONG = 8.0       # seconds of a non-matching face that count as one failed round
 UNSURE = 0.4      # an unclear face counts this much of a non-matching one
+WAIT = 60.0       # login screen: stay loaded this long without a visitor
 ROUNDS = 5        # failed rounds before giving up until the next lock
 
 
@@ -63,11 +64,11 @@ def send(kind, data=b""):
 
 class Scanner:
     def __init__(self, core, engine, template, clock=time.monotonic, sleep=time.sleep,
-                 screen_on=screen_on, slept=slept, activity=activity, send=send, armed=False):
+                 screen_on=screen_on, slept=slept, activity=activity, send=send, armed=False, cam=None, hold=0.25):
         self.core, self.engine, self.template = core, engine, template
         self.clock, self.sleep, self.screen_on = clock, sleep, screen_on
         self.slept, self.activity, self.send = slept, activity, send
-        self.cam, self.text, self.shown, self.armed = None, None, False, armed
+        self.cam, self.text, self.shown, self.armed, self.hold = cam, None, False, armed, hold
 
     def say(self, text):
         if text != self.text:
@@ -102,8 +103,8 @@ class Scanner:
         gone_since, wrong, last = None, 0.0, start
         while True:
             now, moved = self.clock(), self.activity()
-            if now >= next_look:     # screen state changes slowly, look twice a second
-                next_look, on = now + 0.5, self.screen_on()
+            if now >= next_look:
+                next_look, on = now + 0.2, self.screen_on()
             woke = on and not was_on
             if self.slept() - nap > 1:
                 nap, woke = self.slept(), True
@@ -112,7 +113,7 @@ class Scanner:
                 self.close()
                 self.hide()
                 last = now
-                self.sleep(0.25)
+                self.sleep(0.1)
                 continue
             if woke or (moved and now - start > SETTLE):
                 if paused or woke or not armed:
@@ -153,7 +154,7 @@ class Scanner:
             if state == "done":
                 self.say("Welcome back")
                 self.picture(frame, check.face, "ok")
-                self.sleep(0.45)
+                self.sleep(self.hold)    # let the tick be seen
                 return True
             if state in ("dark", "noface"):
                 if now - face_at > IDLE:
@@ -179,33 +180,78 @@ class Scanner:
                     return False
 
 
-def login():
-    """One connection from the login screen."""
+def serve(core, engine, conn, cams):
+    """One visit from the login screen. Returns True after the user was recognised.
+    cams holds the camera if it was already started; the first scan takes it."""
+    os.dup2(conn.fileno(), 0)
+    os.dup2(conn.fileno(), 1)
     name = b""
     while not name.endswith(b"\n"):
+        if not select.select([0], [], [], 10)[0] or len(name) > 256:
+            return False
         c = os.read(0, 1)
-        if not c or len(name) > 256:
-            return 1
+        if not c:                # only woke us up, see login-screen
+            return False
         name += c
-    user = pwd.getpwnam(name.decode().strip()).pw_name
-    if pwd.getpwnam(user).pw_uid < 1000 or not os.path.exists(ENABLED):
-        return 1
-    sys.path.insert(0, "/usr/lib/face-unlock")
-    import core
-    template = core.load_template(user)
+    who = pwd.getpwnam(name.decode().strip())
+    if who.pw_uid < 1000 or not os.path.exists(ENABLED):
+        return False
+    template = core.load_template(who.pw_name)
     # After switching on the computer, look at once. After logging out, first wait until the user
     # has left or touches something; otherwise logging out would log straight in again.
     booted = os.path.join(RUN, "used")
     first = not os.path.exists(booted)
     open(booted, "w").close()
-    if not Scanner(core, core.Engine(), template, armed=first).run():
-        return 1
-    ticket = os.path.join(RUN, "ticket-" + user)
+    if not Scanner(core, engine, template, armed=first, cam=cams.pop() if cams else None, hold=0).run():
+        return False
+    ticket = os.path.join(RUN, "ticket-" + who.pw_name)
     with open(os.open(ticket + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
         f.write(str(time.clock_gettime(time.CLOCK_BOOTTIME)))
     os.replace(ticket + ".new", ticket)
     send(b"U")
-    return 0
+    return True
+
+
+def login():
+    """Runs while the login screen is there. Started early, so that everything is loaded by then."""
+    import socket
+    door = socket.socket(fileno=3)
+    core, cams = None, []
+    if os.path.exists(ENABLED):
+        sys.path.insert(0, "/usr/lib/face-unlock")
+        import core
+        engine = core.Engine()
+        engine.warm_up()
+        if not os.path.exists(os.path.join(RUN, "used")):       # the computer was just switched on
+            try:
+                cams.append(core.Camera())
+                cams[0].read()
+            except OSError:
+                pass
+    wait = WAIT if core else 1
+    while True:
+        door.settimeout(wait)
+        try:
+            conn = door.accept()[0]
+        except TimeoutError:     # nobody came; systemd starts us again when needed
+            for cam in cams:
+                cam.close()
+            return 0
+        if not core:
+            conn.close()
+            continue
+        try:
+            conn.setblocking(True)
+            if serve(core, engine, conn, cams):
+                return 0
+        except (EOFError, BrokenPipeError, ConnectionResetError, KeyError, ValueError, OSError) as e:
+            print("login page left:", repr(e), file=sys.stderr)
+        finally:
+            nothing = os.open(os.devnull, os.O_RDWR)     # really hang up
+            os.dup2(nothing, 0)
+            os.dup2(nothing, 1)
+            os.close(nothing)
+            conn.close()
 
 
 def main():
@@ -218,7 +264,9 @@ def main():
     sys.path.insert(0, "/usr/lib/face-unlock")
     import core
     template = core.load_template(pwd.getpwuid(uid).pw_name)
-    return 0 if Scanner(core, core.Engine(), template).run() else 1
+    engine = core.Engine()
+    engine.warm_up()
+    return 0 if Scanner(core, engine, template).run() else 1
 
 
 if __name__ == "__main__":

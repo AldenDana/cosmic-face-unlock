@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.4.0
+Much faster.
+- Login page: the scanner starts together with the login page, so the models and the camera are ready when it appears.
+- Two very clear pictures are enough. A less clear match still needs five.
+- The camera opens with all settings at once.
+- Login page: no more wait of 10 seconds when the display program crashes while closing. The page also stops drawing before it closes.
+- Lock screen: the mouse and keys count from 1.5 seconds after locking (was 3), and waking the screen is noticed sooner.
+
 ## 2.3.0
 - Face unlock on the login page, with the same scanning picture.
 - Falls back to the original login page if the new one fails twice within a minute.

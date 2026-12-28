@@ -35,8 +35,8 @@ def sim(who,limit=900,armed=False,screen=lambda t:True,moves=(),busy=lambda t:Fa
 def ok(name,c,w): print("ok  " if c else "FAIL",name,"| t=%.1fs camera on %.0fs"%(w.t,w.on)); bad.append(not c)
 bad=[]
 r,w=sim(lambda t:"me",30); ok("locked while sitting there: does not unlock by itself",r is None and not w.log,w)
-r,w=sim(lambda t:"me",30,moves=[.5,1.5]); ok("the lock shortcut itself does not trigger it",r is None,w)
-r,w=sim(lambda t:"me",30,moves=[6]); ok("still there, moves the mouse after 6s: unlocks",r is True and 6<w.t<9,w)
+r,w=sim(lambda t:"me",30,moves=[.3,1.2]); ok("the lock shortcut itself does not trigger it",r is None,w)
+r,w=sim(lambda t:"me",30,moves=[6]); ok("still there, moves the mouse after 6s: unlocks",r is True and 6<w.t<7.5,w)
 r,w=sim(lambda t:None if 3<t<25 else "me"); ok("walks away, comes back: unlocks with no key",r is True and 25<w.t<28,w)
 r,w=sim(lambda t:None if 3<t<400 else "me",moves=[]); ok("away long: camera goes off after a minute, stays locked",r is None and w.on<70,w)
 r,w=sim(lambda t:None if 3<t<400 else "me",moves=[402]); ok("away long, touches the mouse: unlocks",r is True and 402<w.t<405,w)

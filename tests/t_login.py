@@ -18,4 +18,19 @@ ok("only two lines differ from Pop!_OS's settings",sum(p!=q for p,q in zip(x.spl
 ok("second start within a minute still allowed",start()==ours); ok("third one: original login screen",start().startswith("/etc/greetd")); os.unlink(d+"/run/starts")
 greeter(1); ok("broken program: original login screen",start().startswith("/etc/greetd")); os.unlink(d+"/run/starts"); greeter(0)
 o=d+"/other.toml"; open(o,"w").write('[general]\nservice = "x"\n[default_session]\ncommand = "agreety"\n'); ok("unknown settings are left alone",start(o)==o)
+# closing the login page
+S=d+"/s"; os.makedirs(S+"/session"); import shutil,signal; shutil.copy(FU+"/lib/face-unlock/login-page",S)
+def put_sh(p,t): open(p,"w").write("#!/bin/sh\n"+t+"\n"); os.chmod(p,0o755)
+os.chmod(S+"/login-page",0o755); put_sh(S+"/session/cosmic-greeter","sleep 0.3; exit ${PAGE:-0}")
+def close(comp,page="0",sig=None):
+    put_sh(b+"/cosmic-comp",comp); r=d+"/rt"; os.makedirs(r,exist_ok=True); t0=time.time()
+    p=subprocess.Popen(["sh",FU+"/lib/face-unlock/login-screen"],env=dict(PATH=b+":/usr/bin:/bin",FACE_UNLOCK_LIB=S,XDG_RUNTIME_DIR=r,PAGE=page))
+    if sig: time.sleep(.15); p.send_signal(sig)
+    try: p.wait(8)
+    except subprocess.TimeoutExpired: p.kill(); return 99,-1
+    left=os.listdir(r); return time.time()-t0,p.returncode if not left else "left "+str(left)
+t,c=close('"$@"'); ok("normal closing is not delayed (%.1fs)"%t,t<.7 and c==0)
+t,c=close('trap "" TERM; "$@"; sleep 10'); ok("hanging display program: %.1fs instead of 10"%t,t<1.6)
+t,c=close('"$@"; exit 3'); ok("exit code is passed on",c==3)
+t,c=close('sleep 10',sig=signal.SIGTERM); ok("stops when asked to (%.1fs)"%t,t<1.5)
 sys.exit(any(bad))

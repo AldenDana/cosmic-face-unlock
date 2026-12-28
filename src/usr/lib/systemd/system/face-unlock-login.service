@@ -1,14 +1,13 @@
 [Unit]
 Description=Face Unlock scanner for the login screen
-CollectMode=inactive-or-failed
+Requires=face-unlock-login.socket
+After=face-unlock-login.socket
 
 [Service]
 ExecStart=/usr/lib/face-unlock/scan --login
-SuccessExitStatus=1
-StandardInput=socket
-StandardOutput=socket
 StandardError=journal
 Nice=-5
+OOMPolicy=continue
 CapabilityBoundingSet=
 NoNewPrivileges=yes
 PrivateNetwork=yes

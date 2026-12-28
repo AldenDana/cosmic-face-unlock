@@ -6,8 +6,7 @@ ListenStream=/run/face-unlock/login.sock
 SocketUser=cosmic-greeter
 SocketMode=0600
 DirectoryMode=0755
-Accept=yes
-MaxConnections=2
+FlushPending=yes
 
 [Install]
 WantedBy=sockets.target

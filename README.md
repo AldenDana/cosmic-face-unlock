@@ -5,14 +5,14 @@ Signs you in to [COSMIC](https://github.com/pop-os/cosmic-epoch) on Pop!_OS 24.0
 <p align="center"><img src="docs/scanning.png" width="760" alt="The scanning circle: a ring that fills during setup, and a node mesh over the face while unlocking"></p>
 
 - **Automatic.** The login page and the lock screen start looking for you when you come back, move the mouse or wake the screen.
-- **A front view is enough.** It takes about half a second of a clear match.
+- **A front view is enough.** Two clear pictures are enough.
 - **Guided setup** with three views (straight, slightly left, slightly right). A ring fills for each view, turns green and plays a sound.
 - **Offline.** Recognition runs on your computer. The app has no network code.
 - **Login page and lock screen only.** `sudo` and SSH still ask for your password. None of Pop!_OS's own files are changed.
 - **Works with an ordinary webcam.** No infrared camera needed. Please read [Security](#security) for what that means.
 
 > [!NOTE]
-> **Status: early.** Built for and tested on one laptop (Dell Latitude 7380, Pop!_OS 24.04, `cosmic-greeter` 1.12.0). The settings app has been used with a real webcam. The login page and the lock screen have been tested in a separate test session with photos as the camera, and not yet in daily use. Keep your password at hand.
+> **Status: early.** Built for and tested on one laptop (Dell Latitude 7380, Pop!_OS 24.04, `cosmic-greeter` 1.12.0). The login page, the lock screen and the settings app are in use there with the real webcam, but only since 28 December 2026. Keep your password at hand.
 
 > [!NOTE]
 > **This project is AI-assisted.** The code and documentation were written with an AI coding assistant, under my direction.
@@ -42,7 +42,7 @@ Lock the screen as usual, and look at the camera when you want to get back in.
 
 | Situation | What happens |
 | --- | --- |
-| You lock the screen and stay in front of it | It does not unlock again straight away. It waits until you have left the picture, or until you move the mouse or press a key more than 3 seconds after locking. |
+| You lock the screen and stay in front of it | It does not unlock again straight away. It waits until you have left the picture, or until you move the mouse or press a key more than 1.5 seconds after locking. |
 | You come back | It sees you and unlocks. |
 | Nobody is there for 60 seconds | The camera switches off. The mouse, a key or waking the screen starts it again. |
 | The screen is off or the lid is closed | The camera stays off. |

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Started by cosmic-comp. Tells login-screen when the login screen has closed.
+"$(dirname "$0")/session/cosmic-greeter"; code=$?
+timeout 1 sh -c 'echo > "$FACE_UNLOCK_DONE"' 2>/dev/null
+exit $code

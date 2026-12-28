@@ -6,7 +6,9 @@ if [ "$1" = configure ]; then
     else echo "face-unlock: $link already exists and was left alone; automatic unlock will not work" >&2; fi
     if [ -d /run/systemd/system ]; then     # the login page itself changes with the next restart of the computer
         systemctl daemon-reload || true
-        systemctl enable --now face-unlock-login.socket || true
+        systemctl enable face-unlock-login.socket || true
+        systemctl stop face-unlock-login.service face-unlock-login.socket 2>/dev/null || true
+        systemctl start face-unlock-login.socket || true
     fi
     if [ -n "$2" ] && dpkg --compare-versions "$2" lt 2.0; then /usr/lib/face-unlock/admin migrate; fi
 fi

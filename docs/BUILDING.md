@@ -28,7 +28,7 @@ sh tests/run.sh
 | --- | --- |
 | `t_enrol` | Guided setup on a simulated clock: order of the views, ring, hints, small turns, off-centre camera, wrong person |
 | `t_scan` | When the camera runs and when it unlocks: walking away, coming back, screen off, sleep, wrong face, dark room |
-| `t_login` | The one-time ticket and the choice between the new and the original login page |
+| `t_login` | The one-time ticket, the choice between the new and the original login page, and closing it quickly |
 | `t_admin` | The root helper's logic, on temporary files |
 
 The other tests use public photos in place of the webcam. Unpack [LFW funneled](https://ndownloader.figshare.com/files/5976015) (about 230 MB) and point `LFW` to it:
@@ -39,6 +39,7 @@ LFW=/path/to/lfw_funneled sh tests/run.sh photos
 
 | Test | Checks |
 | --- | --- |
+| `t_serve` | The login scanner as a real process: loaded in time, refuses others, switches the camera off |
 | `t_live` | Owner accepted, other people refused |
 | `view` | Draws all states of the scanning picture to `out/test/view.png` |
 | `t_window` | The settings window without a camera: stray key presses, reminders. Run it like `t_gui`. |
