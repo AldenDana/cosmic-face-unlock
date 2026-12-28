@@ -10,5 +10,5 @@ class Cam:
         if who=="me" and el>16: return me[(c.i//3)%len(me)]
         return me[1] if who=="me" else oth[(c.i//3)%len(oth)]
     def close(c): pass
-core.Camera=Cam; os.set_blocking(0,False); s.LEFT=.5
+core.Camera=Cam; s.LEFT=.5
 sys.exit(0 if s.Scanner(core,e,t).run() else 1)

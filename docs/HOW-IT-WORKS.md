@@ -20,11 +20,34 @@ cosmic-session
 | `admin` | Small root helper, started through `pkexec`: `save`, `delete`, `enable`, `disable`, and `migrate` for upgrades from version 1. It checks all face data before writing it. |
 | `face-unlock` | The GTK 4 settings app. |
 
-## The lock screen patch
+## The login page
+
+```
+cosmic-greeter.service
+  └─ login-service            greetd with Pop!_OS's settings, two lines replaced; or the original
+       └─ greetd
+            ├─ login-screen → cosmic-comp → session/cosmic-greeter     runs as the user cosmic-greeter
+            │                                 │ /run/face-unlock/login.sock
+            │                                 └─ face-unlock-login@.service: scan --login    root
+            └─ PAM service face-unlock-login
+                 ├─ login-ticket              accepts the scanner's ticket once
+                 └─ @include cosmic-greeter   otherwise the password, as always
+```
+
+1. The login page connects to the socket and sends the name of the selected user.
+2. The scanner sends pictures and text, as on the lock screen. When it recognises the user, it writes `/run/face-unlock/ticket-<user>` and sends `U`.
+3. The login page cancels the waiting password prompt and starts a new sign-in. PAM calls `login-ticket`, which deletes the ticket and accepts it if it is at most 15 seconds old. No prompt appears and the session starts.
+
+The login page is not trusted: it can ask for a scan, but it cannot write a ticket. `login-service` notes each start in `/run/face-unlock/starts`. From the third start within a minute it uses the original login page.
+
+The first scan after switching on starts at once. Later ones wait until the user has left the picture or touches something, so that logging out does not sign you in again.
+
+## The patch
 
 The patch is small on purpose. The lock screen knows nothing about faces: it starts a helper, shows the pictures and text the helper sends, and unlocks if the helper exits with 0. If `/usr/lib/face-unlock/scan` does not exist, it behaves like the original.
 
-- `src/face.rs` starts the helper, reads its messages and tells it about user activity (at most twice a second).
+- `src/greeter.rs` does the same for the login page, through the socket.
+- `src/face.rs` starts the helper or connects to the service, reads its messages and tells it about user activity (at most twice a second).
 - `src/locker.rs` runs it next to the password prompt and shows the picture in place of the user icon.
 
 One trap for anyone changing the layout: `Column::push` in libcosmic's iced drops children with a fixed size of 0, and iced matches widget state by position. If the number of elements above the password field changes, the field gets another widget's state and the lock screen panics. That is why the hidden user name keeps a height of 1 pixel.
@@ -38,6 +61,7 @@ One trap for anyone changing the layout: `Column::push` in libcosmic's iced drop
 | `F` | A square RGBA picture, 280 × 280 |
 | `T` | UTF-8 text to show under the password field |
 | `H` | Empty. Hide picture and text. |
+| `U` | Empty. Login page only: recognised, a ticket is waiting. |
 
 **Lock screen to scanner (stdin):** one byte for each mouse, touch or keyboard activity. No key contents are sent. End of file means the lock screen is gone, and the scanner stops.
 

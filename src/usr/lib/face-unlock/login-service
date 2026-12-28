@@ -1,0 +1,20 @@
+#!/bin/sh
+# Starts greetd (through cosmic-greeter.service) with the face unlock login screen.
+# Uses Pop!_OS's own settings with two lines replaced, so nothing in /etc is changed.
+# If the login screen was started twice within the last minute, something is wrong with it
+# and the original one starts instead.
+lib=${FACE_UNLOCK_LIB:-/usr/lib/face-unlock}; run=${FACE_UNLOCK_RUN:-/run/face-unlock}; orig=${FACE_UNLOCK_GREETD:-/etc/greetd/cosmic-greeter.toml}
+face() {
+    mkdir -p "$run" || return 1
+    now=$(cut -d. -f1 /proc/uptime); recent=0
+    for t in $(cat "$run/starts" 2>/dev/null); do [ $((now - t)) -lt 60 ] && recent=$((recent + 1)); done
+    { tail -n 5 "$run/starts" 2>/dev/null; echo "$now"; } > "$run/starts.new" && mv "$run/starts.new" "$run/starts" || return 1
+    [ $recent -lt 2 ] || return 1
+    [ -e /etc/pam.d/face-unlock-login ] || [ -n "$FACE_UNLOCK_RUN" ] || return 1
+    "$lib/session/cosmic-greeter" --version >/dev/null 2>&1 || return 1
+    sed -e 's|^service = "cosmic-greeter"$|service = "face-unlock-login"|' \
+        -e "s|^command = \"cosmic-greeter-start\"\$|command = \"$lib/login-screen\"|" "$orig" > "$run/greetd.toml" || return 1
+    grep -q '^service = "face-unlock-login"$' "$run/greetd.toml" && grep -q "^command = \"$lib/login-screen\"\$" "$run/greetd.toml"
+}
+if face; then exec greetd --config "$run/greetd.toml"; fi
+exec greetd --config "$orig"

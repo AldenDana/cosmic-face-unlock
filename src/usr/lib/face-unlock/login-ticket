@@ -1,0 +1,33 @@
+#!/usr/bin/python3 -I
+"""Called by PAM (pam_exec) for the login screen. Exits with 0 if the scanner has just recognised
+this user. Every ticket works once; anything unexpected means: ask for the password."""
+import os
+import sys
+import time
+
+RUN = "/run/face-unlock"
+ENABLED = "/etc/face-unlock/enabled"
+VALID = 15.0      # seconds
+
+
+def check(user, now):
+    if not user or "/" in user or not os.path.exists(ENABLED):
+        return False
+    path = os.path.join(RUN, "ticket-" + user)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        os.unlink(path)
+        with open(fd) as f:
+            owner, made = os.fstat(fd).st_uid, float(f.read(64))
+    except (OSError, ValueError):
+        return False
+    return owner == os.geteuid() and 0 <= now - made <= VALID
+
+
+if __name__ == "__main__":
+    try:
+        ok = os.environ.get("PAM_TYPE") == "auth" and check(os.environ.get("PAM_USER"),
+                                                            time.clock_gettime(time.CLOCK_BOOTTIME))
+    except BaseException:
+        ok = False
+    sys.exit(0 if ok else 1)

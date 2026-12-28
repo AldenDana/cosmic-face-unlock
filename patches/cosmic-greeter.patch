@@ -1,12 +1,12 @@
 diff --git a/src/face.rs b/src/face.rs
 new file mode 100644
-index 0000000..c31a9ab
+index 0000000..f20d2d4
 --- /dev/null
 +++ b/src/face.rs
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,158 @@
 +// SPDX-License-Identifier: GPL-3.0-only
 +
-+//! Runs the Face Unlock scanner next to the password prompt while locked.
++//! Runs the Face Unlock scanner next to the password prompt.
 +
 +use cosmic::iced::futures::channel::mpsc::Sender;
 +use cosmic::iced::futures::{SinkExt, future};
@@ -15,16 +15,20 @@ index 0000000..c31a9ab
 +use std::sync::Arc;
 +use std::sync::atomic::{AtomicU64, Ordering};
 +use std::time::{SystemTime, UNIX_EPOCH};
-+use tokio::io::{AsyncReadExt, AsyncWriteExt};
++use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
++use tokio::net::UnixStream;
 +use tokio::process::Command;
 +use tokio::sync::Notify;
-+
-+use crate::locker::Message;
 +
 +/// Root-owned scanner. Exits with 0 only after a matching face.
 +const SCAN: &str = match option_env!("FACE_UNLOCK_TEST_SCAN") {
 +    Some(path) => path,
 +    None => "/usr/lib/face-unlock/scan",
++};
++/// Socket of the scanner service, which only the login screen's user may open.
++const LOGIN_SOCKET: &str = match option_env!("FACE_UNLOCK_TEST_SOCKET") {
++    Some(path) => path,
++    None => "/run/face-unlock/login.sock",
 +};
 +const MAX_MESSAGE: usize = 4 * 1024 * 1024;
 +
@@ -40,8 +44,74 @@ index 0000000..c31a9ab
 +    }
 +}
 +
-+/// Resolves to true when the user was recognised. The scanner is killed on drop.
-+pub async fn scan(wake: Arc<Notify>, mut tx: Sender<cosmic::Action<Message>>) -> bool {
++/// What the scanner reports.
++#[derive(Clone, Debug)]
++pub enum Event {
++    Frame(Handle),
++    Text(String),
++    Hide,
++    /// Login screen only: a one-time ticket for PAM is waiting.
++    Recognised,
++}
++
++/// Passes messages on until the scanner closes its side. Resolves to true after `Recognised`.
++async fn talk<M>(
++    mut output: impl AsyncRead + Unpin,
++    mut input: impl AsyncWrite + Unpin,
++    wake: Arc<Notify>,
++    mut tx: Sender<cosmic::Action<M>>,
++    map: impl Fn(Event) -> M,
++) -> bool {
++    let reader = async {
++        let mut head = [0u8; 5];
++        while output.read_exact(&mut head).await.is_ok() {
++            let len = u32::from_le_bytes([head[1], head[2], head[3], head[4]]) as usize;
++            if len > MAX_MESSAGE {
++                break;
++            }
++            let mut data = vec![0; len];
++            if output.read_exact(&mut data).await.is_err() {
++                break;
++            }
++            let event = match head[0] {
++                b'F' => {
++                    // Square RGBA picture
++                    let side = (len / 4).isqrt();
++                    if side == 0 || side * side * 4 != len {
++                        break;
++                    }
++                    Event::Frame(Handle::from_rgba(side as u32, side as u32, data))
++                }
++                b'T' => Event::Text(String::from_utf8_lossy(&data).into_owned()),
++                b'U' => return true,
++                _ => Event::Hide,
++            };
++            if tx.send(cosmic::Action::App(map(event))).await.is_err() {
++                break;
++            }
++        }
++        false
++    };
++    let writer = async {
++        loop {
++            wake.notified().await;
++            if input.write_all(b".").await.is_err() {
++                future::pending::<()>().await;
++            }
++        }
++    };
++    tokio::select! {
++        recognised = reader => recognised,
++        () = writer => false,
++    }
++}
++
++/// Lock screen: resolves to true when the user was recognised. The scanner is killed on drop.
++pub async fn scan<M>(
++    wake: Arc<Notify>,
++    tx: Sender<cosmic::Action<M>>,
++    map: impl Fn(Event) -> M,
++) -> bool {
 +    let mut child = match Command::new(SCAN)
 +        .stdin(Stdio::piped())
 +        .stdout(Stdio::piped())
@@ -55,55 +125,267 @@ index 0000000..c31a9ab
 +            return false;
 +        }
 +    };
-+    let (Some(mut stdin), Some(mut stdout)) = (child.stdin.take(), child.stdout.take()) else {
++    let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
 +        return false;
 +    };
-+
-+    let reader = async {
-+        let mut head = [0u8; 5];
-+        while stdout.read_exact(&mut head).await.is_ok() {
-+            let len = u32::from_le_bytes([head[1], head[2], head[3], head[4]]) as usize;
-+            if len > MAX_MESSAGE {
-+                break;
-+            }
-+            let mut data = vec![0; len];
-+            if stdout.read_exact(&mut data).await.is_err() {
-+                break;
-+            }
-+            let message = match head[0] {
-+                b'F' => {
-+                    // Square RGBA picture
-+                    let side = (len / 4).isqrt();
-+                    if side == 0 || side * side * 4 != len {
-+                        break;
-+                    }
-+                    Message::FaceFrame(Handle::from_rgba(side as u32, side as u32, data))
-+                }
-+                b'T' => Message::FaceText(String::from_utf8_lossy(&data).into_owned()),
-+                _ => Message::FaceHide,
-+            };
-+            if tx.send(cosmic::Action::App(message)).await.is_err() {
-+                break;
-+            }
-+        }
-+    };
-+    let writer = async {
-+        loop {
-+            wake.notified().await;
-+            if stdin.write_all(b".").await.is_err() {
-+                future::pending::<()>().await;
-+            }
-+        }
-+    };
-+    tokio::select! {
-+        () = reader => {}
-+        () = writer => {}
-+    }
++    talk(stdout, stdin, wake, tx, map).await;
 +
 +    let success = matches!(child.wait().await, Ok(status) if status.success());
 +    tracing::info!("face unlock finished, recognised: {}", success);
 +    success
 +}
++
++/// Login screen: asks the root scanner service to look for `user`. It leaves a ticket for PAM;
++/// this process cannot make one.
++pub async fn login<M>(
++    user: &str,
++    wake: Arc<Notify>,
++    tx: Sender<cosmic::Action<M>>,
++    map: impl Fn(Event) -> M,
++) -> bool {
++    let mut stream = match UnixStream::connect(LOGIN_SOCKET).await {
++        Ok(stream) => stream,
++        Err(err) => {
++            tracing::info!("face login not available: {}", err);
++            return false;
++        }
++    };
++    if stream
++        .write_all(format!("{user}\n").as_bytes())
++        .await
++        .is_err()
++    {
++        return false;
++    }
++    let (output, input) = stream.into_split();
++    let recognised = talk(output, input, wake, tx, map).await;
++    tracing::info!("face login finished, recognised: {}", recognised);
++    recognised
++}
+diff --git a/src/greeter.rs b/src/greeter.rs
+index 8847bcd..b8406fd 100644
+--- a/src/greeter.rs
++++ b/src/greeter.rs
+@@ -3,6 +3,7 @@
+ 
+ mod ipc;
+ 
++use crate::face;
+ use crate::wayland::{self, WaylandUpdate};
+ use cctk::sctk::reexports::calloop;
+ use color_eyre::eyre::WrapErr;
+@@ -394,6 +395,8 @@ pub enum Message {
+     DropdownToggle(Dropdown),
+     Error(String),
+     Exit,
++    Face(face::Event),
++    FaceWake,
+     // Sets channel used to communicate with the greetd IPC subscription.
+     GreetdChannel(tokio::sync::mpsc::Sender<Request>),
+     /// Refreshes display outputs.
+@@ -450,6 +453,11 @@ pub struct App {
+     accessibility: Accessibility,
+     authenticating: bool,
+     auth_infos: Vec<String>,
++    face_frame: Option<widget::image::Handle>,
++    face_text: String,
++    face_wake: Arc<tokio::sync::Notify>,
++    /// The user being looked for, and the task doing it.
++    face_task: Option<(String, cosmic::iced::task::Handle)>,
+ }
+ 
+ #[derive(Default)]
+@@ -815,7 +823,16 @@ impl App {
+ 
+             // Add top spacing for better visual appearance
+             // Bottom of the password text input field should align with bottom of time widget
+-            column = column.push(widget::space::vertical().height(Length::Fixed(space_height)));
++            // The face picture takes the place of the icon and the name, see the locker. The number of
++            // elements must stay the same and none may get a height of 0
++            const FACE_SIZE: f32 = 114.0;
++            let face_frame = self.face_frame.as_ref().filter(|_| !self.entering_name);
++            let (top_height, name_height) = if face_frame.is_some() {
++                (space_height - 9.0, Length::Fixed(1.0))
++            } else {
++                (space_height, Length::Shrink)
++            };
++            column = column.push(widget::space::vertical().height(Length::Fixed(top_height)));
+ 
+             match &self.socket_state {
+                 SocketState::Pending => {
+@@ -830,8 +847,21 @@ impl App {
+                     {
+                         if !self.entering_name && user_data.name == self.selected_username.username
+                         {
+-                            // Display user icon or empty transparent box
+-                            if let Some(icon_handle) = user_icon {
++                            // Display face scan, user icon or empty transparent box
++                            if let Some(face) = face_frame {
++                                column = column.push(
++                                    widget::container(
++                                        widget::image(face)
++                                            .width(Length::Fixed(FACE_SIZE))
++                                            .height(Length::Fixed(FACE_SIZE))
++                                            .content_fit(iced::ContentFit::Fill),
++                                    )
++                                    .padding(0.0)
++                                    .width(Length::Fill)
++                                    .height(Length::Fixed(FACE_SIZE))
++                                    .align_x(Alignment::Center),
++                                );
++                            } else if let Some(icon_handle) = user_icon {
+                                 column = column.push(
+                                     widget::container(
+                                         widget::image(icon_handle)
+@@ -859,6 +889,8 @@ impl App {
+                             column = column.push(
+                                 widget::container(widget::text::title4(&user_data.full_name))
+                                     .width(Length::Fill)
++                                    .height(name_height)
++                                    .clip(true)
+                                     .align_x(Alignment::Center),
+                             );
+                         }
+@@ -963,7 +995,16 @@ impl App {
+                     column = column.push(widget::text(""));
+                 }
+             } else {
+-                column = column.push(widget::text(""));
++                let face_text = if self.entering_name {
++                    ""
++                } else {
++                    self.face_text.as_str()
++                };
++                column = column.push(
++                    widget::container(widget::text(face_text))
++                        .width(Length::Fill)
++                        .align_x(Alignment::Center),
++                );
+             }
+ 
+             // PAM info messages (`PAM_TEXT_INFO`), e.g. the pam_faillock lockout notice.
+@@ -1071,6 +1112,47 @@ impl App {
+         }
+     }
+ 
++    fn clear_face(&mut self) {
++        self.face_frame = None;
++        self.face_text.clear();
++    }
++
++    fn stop_face(&mut self) {
++        self.clear_face();
++        if let Some((_, handle)) = self.face_task.take() {
++            handle.abort();
++        }
++    }
++
++    /// Looks for the selected user's face next to the password prompt, once per selection.
++    fn start_face(&mut self) -> Task<Message> {
++        let user = self.selected_username.username.clone();
++        if self.entering_name
++            || user.is_empty()
++            || self.face_task.as_ref().is_some_and(|(name, _)| *name == user)
++        {
++            return Task::none();
++        }
++        self.stop_face();
++        let wake = Arc::new(tokio::sync::Notify::new());
++        self.face_wake = wake.clone();
++        let name = user.clone();
++        let (task, handle) = cosmic::task::stream(cosmic::iced::stream::channel(
++            16,
++            |mut tx: cosmic::iced::futures::channel::mpsc::Sender<_>| async move {
++                let event = if face::login(&name, wake, tx.clone(), Message::Face).await {
++                    face::Event::Recognised
++                } else {
++                    face::Event::Hide
++                };
++                _ = tx.send(cosmic::Action::App(Message::Face(event))).await;
++            },
++        ))
++        .abortable();
++        self.face_task = Some((user, handle));
++        task
++    }
++
+     /// Send a [`Request`] to the greetd IPC subscription.
+     fn send_request(&self, request: Request) {
+         if let Some(ref sender) = self.greetd_sender {
+@@ -1265,6 +1347,10 @@ impl cosmic::Application for App {
+             surface_id_pairs: Vec::new(),
+             authenticating: false,
+             auth_infos: Vec::new(),
++            face_frame: None,
++            face_text: String::new(),
++            face_wake: Arc::default(),
++            face_task: None,
+         };
+         (app, Task::batch(tasks))
+     }
+@@ -1440,8 +1526,25 @@ impl cosmic::Application for App {
+                     self.send_request(Request::CreateSession {
+                         username: self.selected_username.username.clone(),
+                     });
++                    return self.start_face();
+                 }
+             }
++            Message::Face(event) => match event {
++                face::Event::Frame(frame) => self.face_frame = Some(frame),
++                face::Event::Text(text) => self.face_text = text,
++                face::Event::Hide => self.clear_face(),
++                face::Event::Recognised => {
++                    // Start over: PAM finds the ticket and asks for nothing. If it does not
++                    // accept the ticket, the password prompt simply comes back.
++                    if !self.authenticating && !self.entering_name {
++                        self.authenticating = true;
++                        self.common.prompt_opt = None;
++                        self.common.error_opt = None;
++                        self.send_request(Request::CancelSession);
++                    }
++                }
++            },
++            Message::FaceWake => self.face_wake.notify_one(),
+             Message::Reload(new) => {
+                 return cosmic::command::set_theme(new.clone());
+             }
+@@ -1457,6 +1560,7 @@ impl cosmic::Application for App {
+                     self.dropdown_opt = None;
+                 }
+                 self.entering_name = true;
++                self.stop_face();
+                 self.selected_username = NameIndexPair {
+                     data_idx: self
+                         .flags
+@@ -1480,6 +1584,7 @@ impl cosmic::Application for App {
+                 if self.entering_name || username != self.selected_username.username {
+                     self.entering_name = false;
+                     self.authenticating = false;
++                    self.stop_face();
+                     let data_idx = self
+                         .flags
+                         .user_datas
+@@ -1624,6 +1729,7 @@ impl cosmic::Application for App {
+                 self.send_request(Request::PostAuthMessageResponse { response: None });
+             }
+             Message::Login => {
++                self.stop_face();
+                 self.common.prompt_opt = None;
+                 self.common.error_opt = None;
+                 self.authenticating = false;
+@@ -2022,6 +2128,12 @@ impl cosmic::Application for App {
+                 | iced::Event::Window(window::Event::Opened { size, .. }) => {
+                     Some(Message::RepositionMenu(id, size))
+                 }
++                // Mouse, touch and keyboard activity wakes the face scanner
++                iced::Event::Mouse(_)
++                | iced::Event::Touch(_)
++                | iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { .. }) => {
++                    face::throttle().then_some(Message::FaceWake)
++                }
+                 _ => None,
+             }),
+         ])
 diff --git a/src/lib.rs b/src/lib.rs
 index afae9b5..03e5aef 100644
 --- a/src/lib.rs
@@ -117,7 +399,7 @@ index afae9b5..03e5aef 100644
  pub mod locker;
  
 diff --git a/src/locker.rs b/src/locker.rs
-index 372653c..8477cd9 100644
+index 372653c..b444160 100644
 --- a/src/locker.rs
 +++ b/src/locker.rs
 @@ -26,7 +26,7 @@ use std::path::PathBuf;
@@ -129,18 +411,25 @@ index 372653c..8477cd9 100644
  use tokio::task;
  use tracing::level_filters::LevelFilter;
  use tracing::warn;
-@@ -285,6 +285,10 @@ pub enum Message {
+@@ -36,7 +36,7 @@ use wayland_client::Proxy;
+ use wayland_client::protocol::wl_output::WlOutput;
+ 
+ use crate::common::{self, Common, DEFAULT_MENU_ITEM_HEIGHT, MAX_WIDTH};
+-use crate::fl;
++use crate::{face, fl};
+ 
+ /// Minimum time duration of a PAM attempt.
+ ///
+@@ -285,6 +285,8 @@ pub enum Message {
      Suspend,
      TimeAppletConfig(TimeAppletConfig),
      Error(String),
-+    FaceFrame(widget::image::Handle),
-+    FaceText(String),
-+    FaceHide,
++    Face(face::Event),
 +    FaceWake,
      Lock,
      Unlock,
  }
-@@ -324,9 +328,17 @@ pub struct App {
+@@ -324,9 +326,17 @@ pub struct App {
      inhibit_opt: Option<Arc<OwnedFd>>,
      value_tx_opt: Option<mpsc::Sender<String>>,
      authenticating: bool,
@@ -158,7 +447,7 @@ index 372653c..8477cd9 100644
      fn menu(&self, surface_id: SurfaceId) -> Element<'_, Message> {
          let window_width = self
              .common
-@@ -511,10 +523,32 @@ impl App {
+@@ -511,10 +521,32 @@ impl App {
  
              // Add top spacing for better visual appearance
              // Bottom of the password text input field should align with bottom of time widget
@@ -194,7 +483,7 @@ index 372653c..8477cd9 100644
                  column = column.push(
                      widget::container(
                          widget::image(icon_handle)
-@@ -538,9 +572,16 @@ impl App {
+@@ -538,9 +570,16 @@ impl App {
                  );
              }
  
@@ -211,7 +500,7 @@ index 372653c..8477cd9 100644
                      .align_x(Alignment::Center),
              );
  
-@@ -620,7 +661,11 @@ impl App {
+@@ -620,7 +659,11 @@ impl App {
                      column = column.push(widget::text(""));
                  }
              } else {
@@ -224,7 +513,7 @@ index 372653c..8477cd9 100644
              }
  
              widget::container(column)
-@@ -713,6 +758,9 @@ impl cosmic::Application for App {
+@@ -713,6 +756,9 @@ impl cosmic::Application for App {
              inhibit_opt: None,
              value_tx_opt: None,
              authenticating: false,
@@ -234,7 +523,7 @@ index 372653c..8477cd9 100644
          };
  
          let task = if cfg!(feature = "logind") && app.flags.logind_available {
-@@ -917,6 +965,8 @@ impl cosmic::Application for App {
+@@ -917,6 +963,8 @@ impl cosmic::Application for App {
                      }
  
                      let username = self.flags.user_data.name.clone();
@@ -243,7 +532,7 @@ index 372653c..8477cd9 100644
                      let (locked_task, locked_handle) =
                          cosmic::task::stream(cosmic::iced::stream::channel(
                              16,
-@@ -939,6 +989,21 @@ impl cosmic::Application for App {
+@@ -939,6 +987,23 @@ impl cosmic::Application for App {
                                      }
                                  };
  
@@ -252,10 +541,12 @@ index 372653c..8477cd9 100644
 +                                    let mut output = msg_tx.clone();
 +                                    async move {
 +                                        let message =
-+                                            if crate::face::scan(face_wake, output.clone()).await {
++                                            if face::scan(face_wake, output.clone(), Message::Face)
++                                                .await
++                                            {
 +                                                Message::Unlock
 +                                            } else {
-+                                                Message::FaceHide
++                                                Message::Face(face::Event::Hide)
 +                                            };
 +                                        let _ = output.send(cosmic::Action::App(message)).await;
 +                                        futures::future::pending::<()>().await;
@@ -287,17 +578,19 @@ index 372653c..8477cd9 100644
  
                      let mut commands = Vec::new();
                      for surface_id in self.common.surface_ids.values() {
-@@ -1148,6 +1219,18 @@ impl cosmic::Application for App {
+@@ -1148,6 +1219,20 @@ impl cosmic::Application for App {
                  self.common.error_opt = Some(error);
                  self.authenticating = false;
              }
-+            Message::FaceFrame(frame) => {
-+                if matches!(self.state, State::Locked { .. }) {
-+                    self.face_frame = Some(frame);
++            Message::Face(event) => match event {
++                face::Event::Frame(frame) => {
++                    if matches!(self.state, State::Locked { .. }) {
++                        self.face_frame = Some(frame);
++                    }
 +                }
-+            }
-+            Message::FaceText(text) => self.face_text = text,
-+            Message::FaceHide => self.clear_face(),
++                face::Event::Text(text) => self.face_text = text,
++                face::Event::Hide | face::Event::Recognised => self.clear_face(),
++            },
 +            Message::FaceWake => {
 +                if matches!(self.state, State::Locked { .. }) {
 +                    self.face_wake.notify_one();
@@ -306,7 +599,7 @@ index 372653c..8477cd9 100644
              Message::Lock => match self.state {
                  State::Unlocked => {
                      tracing::info!("session locking");
-@@ -1235,10 +1318,23 @@ impl cosmic::Application for App {
+@@ -1235,10 +1320,23 @@ impl cosmic::Application for App {
      }
  
      fn subscription(&self) -> Subscription<Self::Message> {
@@ -323,7 +616,7 @@ index 372653c..8477cd9 100644
 +                    | iced::Event::Touch(_)
 +                    | iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { .. })
 +            )
-+            .then(crate::face::throttle)
++            .then(face::throttle)
 +            .unwrap_or(false)
 +            .then_some(Message::FaceWake)
 +        }));

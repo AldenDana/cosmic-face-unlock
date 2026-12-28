@@ -1,0 +1,24 @@
+[Unit]
+Description=Face Unlock scanner for the login screen
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/lib/face-unlock/scan --login
+SuccessExitStatus=1
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+Nice=-5
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ReadWritePaths=/run/face-unlock
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+DevicePolicy=closed
+DeviceAllow=char-video4linux rw

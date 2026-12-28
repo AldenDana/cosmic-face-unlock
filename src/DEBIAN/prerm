@@ -1,6 +1,7 @@
 #!/bin/sh
 set -e
 if [ "$1" = remove ]; then
+    if [ -d /run/systemd/system ]; then systemctl disable --now face-unlock-login.socket || true; fi
     link=/usr/local/bin/cosmic-greeter
     if [ "$(readlink "$link")" = /usr/lib/face-unlock/lock-screen ]; then rm -f "$link"; fi
     /usr/lib/face-unlock/admin disable || true

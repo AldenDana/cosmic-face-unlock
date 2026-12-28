@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.0
+- Face unlock on the login page, with the same scanning picture.
+- Falls back to the original login page if the new one fails twice within a minute.
+- The fallback wallpaper was missing from earlier builds.
+
 ## 2.2.1 (2026-12-28)
 - A stray key press while the window opens can no longer turn face unlock off.
 - Each password window says what it is for, for example "turn face unlock OFF".

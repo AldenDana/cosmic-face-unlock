@@ -1,7 +1,7 @@
 """Automatic scanning, on a simulated clock. World: who is in front of the camera, screen, input."""
 import types,numpy as np; from common import *
 s=load(FU+"/lib/face-unlock/scan","scan"); F=np.full((48,64,3),120,np.uint8); D=F*0
-def sim(who,limit=900,screen=lambda t:True,moves=(),busy=lambda t:False,nap=lambda t:0):
+def sim(who,limit=900,armed=False,screen=lambda t:True,moves=(),busy=lambda t:False,nap=lambda t:0):
     """who(t) -> None | 'me' | 'unsure' (never matches well) | 'other' | 'dark'"""
     w=types.SimpleNamespace(t=0.0,on=0.0,log=[],open=False); mv=sorted(moves)
     class End(Exception): pass
@@ -28,7 +28,7 @@ def sim(who,limit=900,screen=lambda t:True,moves=(),busy=lambda t:False,nap=lamb
         hit=False
         while mv and mv[0]<=w.t: mv.pop(0); hit=True
         return hit
-    r=s.Scanner(fake,eng,None,lambda:w.t,adv,lambda:screen(w.t),lambda:nap(w.t),act,lambda k,d=b"":w.log.append((round(w.t,1),k,d[:40])))
+    r=s.Scanner(fake,eng,None,lambda:w.t,adv,lambda:screen(w.t),lambda:nap(w.t),act,lambda k,d=b"":w.log.append((round(w.t,1),k,d[:40])),armed)
     try: res=r.run()
     except End: res=None
     w.open=False; return res,w
@@ -48,4 +48,5 @@ r,w=sim(lambda t:None if 2<t<10 else "unsure",120); ok("a face that never matche
 r,w=sim(lambda t:None if 2<t<10 else "unsure",900,moves=range(10,900,3)); ok("an unclear face keeps trying: gives up after 5 rounds",r is False and w.t<150,w)
 r,w=sim(lambda t:None if 2<t<10 else "me",120,busy=lambda t:t<20); ok("camera used by another app: waits, no crash",r is None or r is True,w)
 r,w=sim(lambda t:"dark",70,moves=[5]); ok("dark room: says so, stays locked",r is None and any(b"dark" in x[2] for x in w.log),w)
+r,w=sim(lambda t:"me",30,armed=True); ok("login page after switching on: signs in at once",r is True and w.t<2,w)
 sys.exit(any(bad))

@@ -1,18 +1,24 @@
 #!/usr/bin/python3 -I
-"""Started by the lock screen while the session is locked.
+"""Watches for the user and draws the scanning picture.
 
-Watches for the user and exits with 0 only after a matching face.
-stdout: messages of 1 type byte + 4 length bytes + data (F picture, T text, H hide).
-stdin:  one byte per mouse or keyboard activity; closed when the lock screen goes away.
+scan          started by the lock screen, runs as the user. Exits with 0 only after a matching face.
+scan --login  started by systemd for the login screen, runs as root on a socket that only the login
+              screen may open. The first line is the user name. A matching face leaves a ticket
+              that login-ticket (PAM) accepts once, within a few seconds.
+
+stdout: messages of 1 type byte + 4 length bytes + data (F picture, T text, H hide, U recognised).
+stdin:  one byte per mouse or keyboard activity; closed when the screen goes away.
 """
 import glob
 import os
 import pwd
+import select
 import struct
 import sys
 import time
 
 ENABLED = "/etc/face-unlock/enabled"
+RUN = "/run/face-unlock"
 LEFT = 1.5        # no face for this long: the user walked away after locking
 SETTLE = 3.0      # ignore activity this soon after locking (the shortcut itself)
 IDLE = 60.0       # stop the camera after this long without a face
@@ -42,11 +48,9 @@ def slept():
 
 def activity():
     """True on input. Raises EOFError when the lock screen is gone."""
-    try:
-        data = os.read(0, 4096)
-    except BlockingIOError:
+    if not select.select([0], [], [], 0)[0]:
         return False
-    if not data:
+    if not os.read(0, 4096):
         raise EOFError
     return True
 
@@ -59,11 +63,11 @@ def send(kind, data=b""):
 
 class Scanner:
     def __init__(self, core, engine, template, clock=time.monotonic, sleep=time.sleep,
-                 screen_on=screen_on, slept=slept, activity=activity, send=send):
+                 screen_on=screen_on, slept=slept, activity=activity, send=send, armed=False):
         self.core, self.engine, self.template = core, engine, template
         self.clock, self.sleep, self.screen_on = clock, sleep, screen_on
         self.slept, self.activity, self.send = slept, activity, send
-        self.cam, self.text, self.shown = None, None, False
+        self.cam, self.text, self.shown, self.armed = None, None, False, armed
 
     def say(self, text):
         if text != self.text:
@@ -92,7 +96,7 @@ class Scanner:
 
     def loop(self):
         core, start, nap = self.core, self.clock(), self.slept()
-        armed, paused, rounds, was_on, next_look = False, False, 0, True, 0
+        armed, paused, rounds, was_on, next_look = self.armed, False, 0, True, 0
         self.view, check = core.View(), core.Check(self.engine, self.template)
         face_at = fresh = start      # last time a face was seen / last wake-up
         gone_since, wrong, last = None, 0.0, start
@@ -175,12 +179,42 @@ class Scanner:
                     return False
 
 
+def login():
+    """One connection from the login screen."""
+    name = b""
+    while not name.endswith(b"\n"):
+        c = os.read(0, 1)
+        if not c or len(name) > 256:
+            return 1
+        name += c
+    user = pwd.getpwnam(name.decode().strip()).pw_name
+    if pwd.getpwnam(user).pw_uid < 1000 or not os.path.exists(ENABLED):
+        return 1
+    sys.path.insert(0, "/usr/lib/face-unlock")
+    import core
+    template = core.load_template(user)
+    # After switching on the computer, look at once. After logging out, first wait until the user
+    # has left or touches something; otherwise logging out would log straight in again.
+    booted = os.path.join(RUN, "used")
+    first = not os.path.exists(booted)
+    open(booted, "w").close()
+    if not Scanner(core, core.Engine(), template, armed=first).run():
+        return 1
+    ticket = os.path.join(RUN, "ticket-" + user)
+    with open(os.open(ticket + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write(str(time.clock_gettime(time.CLOCK_BOOTTIME)))
+    os.replace(ticket + ".new", ticket)
+    send(b"U")
+    return 0
+
+
 def main():
     uid = os.getuid()
+    if sys.argv[1:] == ["--login"]:
+        return login() if uid == 0 else 1
     if uid == 0 or not os.path.exists(ENABLED):
         return 1
     os.dup2(os.open(os.devnull, os.O_WRONLY), 2)
-    os.set_blocking(0, False)
     sys.path.insert(0, "/usr/lib/face-unlock")
     import core
     template = core.load_template(pwd.getpwuid(uid).pw_name)

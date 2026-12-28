@@ -1,0 +1,13 @@
+[Unit]
+Description=Face Unlock for the login screen
+
+[Socket]
+ListenStream=/run/face-unlock/login.sock
+SocketUser=cosmic-greeter
+SocketMode=0600
+DirectoryMode=0755
+Accept=yes
+MaxConnections=2
+
+[Install]
+WantedBy=sockets.target

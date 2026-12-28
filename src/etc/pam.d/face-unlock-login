@@ -1,0 +1,5 @@
+#%PAM-1.0
+# Login screen with face unlock: a ticket from the scanner, otherwise Pop!_OS's own rules.
+auth    requisite                       pam_nologin.so
+auth    [success=done default=ignore]   pam_exec.so quiet /usr/lib/face-unlock/login-ticket
+@include cosmic-greeter

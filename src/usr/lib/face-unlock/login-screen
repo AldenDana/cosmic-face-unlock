@@ -1,0 +1,4 @@
+#!/bin/sh
+# The same as Pop!_OS's cosmic-greeter-start, with the face unlock version of the login screen.
+rm -rf /run/cosmic-greeter/cosmic/com.system76.CosmicSettingsDaemon/v1/* > /dev/null 2>&1
+exec cosmic-comp /usr/lib/face-unlock/session/cosmic-greeter > /dev/null 2>&1

@@ -7,5 +7,12 @@ mkdir -p out
 [ -d $src/.git ] || git clone --filter=blob:none https://github.com/pop-os/cosmic-greeter $src
 cd $src; git checkout -q -f $commit; git clean -fdq src; git apply "$here/patches/cosmic-greeter.patch"
 [ -n "$PREPARE_ONLY" ] && exit
+# The fallback wallpaper is stored in Git LFS; without it, only a placeholder would be built in
+want=$(sed -n 's/^oid sha256://p' res/background.png)
+if [ -n "$want" ]; then
+    curl -fsSL -o res/background.new https://media.githubusercontent.com/media/pop-os/cosmic-greeter/$commit/res/background.png
+    echo "$want  res/background.new" | sha256sum -c --status || { echo "wallpaper: wrong checksum" >&2; exit 1; }
+    mv res/background.new res/background.png
+fi
 cargo build --release ${JOBS:+-j$JOBS} -p cosmic-greeter --bin cosmic-greeter
 cp target/release/cosmic-greeter "$here/out/greeter${SUFFIX:--prod}"

@@ -58,7 +58,7 @@ class Window(Adw.ApplicationWindow):
         self.set_content(self.toasts)
         page = Adw.PreferencesPage()
 
-        g = Adw.PreferencesGroup(description="Unlock the lock screen by looking at the camera. "
+        g = Adw.PreferencesGroup(description="Sign in and unlock the screen by looking at the camera. "
                                  "Your face data stays on this computer.")
         self.switch = Adw.SwitchRow(title="Unlock with your face")
         self.switch.connect("notify::active", self.on_switch)
@@ -88,7 +88,8 @@ class Window(Adw.ApplicationWindow):
                             "Nothing to press. You can still type your password at any time."))
         g.add(Adw.ActionRow(title="When you lock it yourself", subtitle="Scanning starts once you have walked away, "
                             "or when you move the mouse after a few seconds."))
-        g.add(Adw.ActionRow(title="After a restart", subtitle="The first login always needs your password."))
+        g.add(Adw.ActionRow(title="On the login page", subtitle="The same. Afterwards an app may ask for your password once, "
+                            "to open your saved passwords."))
         page.add(g)
 
         view = Adw.ToolbarView(content=page)

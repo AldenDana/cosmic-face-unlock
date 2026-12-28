@@ -1,5 +1,5 @@
 Package: face-unlock
-Version: 2.2.1
+Version: 2.3.0
 Architecture: amd64
 Maintainer: AldenDana <AldenDana@users.noreply.github.com>
 Homepage: https://github.com/AldenDana/cosmic-face-unlock
@@ -8,5 +8,5 @@ Priority: optional
 Depends: python3, python3-opencv, python3-numpy, python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, pkexec, libpam-modules, cosmic-greeter
 Conflicts: howdy
 Description: Face unlock for the COSMIC lock screen
- Recognises you automatically on the lock screen with the built-in webcam.
- Offline, lock screen only. Contains a patched copy of cosmic-greeter (GPL-3).
+ Recognises you automatically with the built-in webcam.
+ Offline, for the login page and the lock screen. Contains a patched copy of cosmic-greeter (GPL-3).
