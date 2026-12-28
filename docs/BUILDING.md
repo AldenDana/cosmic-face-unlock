@@ -29,6 +29,7 @@ sh tests/run.sh
 | `t_enrol` | Guided setup on a simulated clock: order of the views, ring, hints, small turns, off-centre camera, wrong person |
 | `t_scan` | When the camera runs and when it unlocks: walking away, coming back, screen off, sleep, wrong face, dark room |
 | `t_login` | The one-time ticket, the choice between the new and the original login page, and closing it quickly |
+| `t_keyring` | Opening a keyring, with a separate keyring service and an empty home folder |
 | `t_admin` | The root helper's logic, on temporary files |
 
 The other tests use public photos in place of the webcam. Unpack [LFW funneled](https://ndownloader.figshare.com/files/5976015) (about 230 MB) and point `LFW` to it:

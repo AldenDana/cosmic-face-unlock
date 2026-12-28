@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.5.0
+- Nothing to press or move any more: the lock screen and the login page look for you straight away and keep looking, also after a failed round.
+- The camera stays ready for 15 minutes without a face (was 1), looking a few times a second.
+- New in the app: "Open the keyring too". A face sign-in then opens your saved passwords, with the password kept encrypted by the security chip (TPM 2).
+- Pressing Suspend in front of the camera does not unlock before the computer sleeps.
+- No second automatic sign-in within a minute, in case a session fails.
+
 ## 2.4.0
 Much faster.
 - Login page: the scanner starts together with the login page, so the models and the camera are ready when it appears.

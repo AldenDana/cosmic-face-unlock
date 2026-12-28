@@ -1,0 +1,17 @@
+[Unit]
+Description=Open the keyring of %i after a sign-in by face
+CollectMode=inactive-or-failed
+
+[Service]
+Type=oneshot
+User=%i
+# systemd decrypts this with the security chip, for this process only
+LoadCredentialEncrypted=keyring:/etc/face-unlock/keyring/%i.cred
+ExecStart=/usr/lib/face-unlock/keyring
+TimeoutStartSec=40
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+PrivateDevices=yes

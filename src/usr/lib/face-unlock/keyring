@@ -1,0 +1,55 @@
+#!/usr/bin/python3 -I
+"""Opens the user's login keyring with the password that the security chip (TPM) keeps encrypted.
+
+Started as the user by face-unlock-keyring@.service after a sign-in by face; systemd decrypts the
+password for this one process. Talks to gnome-keyring in the same way as its own PAM module.
+"""
+import os
+import socket
+import struct
+import sys
+import time
+
+OK, DENIED = 0, 1
+WAIT = 20.0       # seconds for the new session's keyring service to appear
+
+
+def unlock(password, path=None):
+    """Returns 0 if the keyring is open, 1 if the password is wrong, 2 or 3 for other problems."""
+    path = path or f"/run/user/{os.getuid()}/keyring/control"
+    data = password.encode()
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(10)
+        s.connect(path)
+        if struct.unpack("3i", s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1] not in (0, os.getuid()):
+            return 2
+        s.sendall(b"\0")          # carries our identity
+        s.sendall(struct.pack(">III", 12 + len(data), 1, len(data)) + data)
+        answer = b""
+        while len(answer) < 8:
+            part = s.recv(8 - len(answer))
+            if not part:
+                return 2
+            answer += part
+    return struct.unpack(">II", answer)[1]
+
+
+def main():
+    with open(os.path.join(os.environ["CREDENTIALS_DIRECTORY"], "keyring")) as f:
+        password = f.read()
+    end = time.monotonic() + WAIT
+    while True:
+        try:
+            result = unlock(password)
+            break
+        except OSError:
+            if time.monotonic() > end:
+                raise
+            time.sleep(0.1)
+    print({OK: "keyring opened", DENIED: "the saved password does not open the keyring, save it again in the Face Unlock app"}
+          .get(result, f"keyring service answered {result}"))
+    return result
+
+
+if __name__ == "__main__":
+    sys.exit(main())

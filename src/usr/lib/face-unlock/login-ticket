@@ -2,6 +2,7 @@
 """Called by PAM (pam_exec) for the login screen. Exits with 0 if the scanner has just recognised
 this user. Every ticket works once; anything unexpected means: ask for the password."""
 import os
+import subprocess
 import sys
 import time
 
@@ -24,10 +25,25 @@ def check(user, now):
     return owner == os.geteuid() and 0 <= now - made <= VALID
 
 
+def open_keyring(user):
+    """No password was typed, so gnome-keyring cannot open by itself. Runs in the background."""
+    if not os.path.exists(f"/etc/face-unlock/keyring/{user}.cred"):
+        return
+    try:
+        name = subprocess.run(["/usr/bin/systemd-escape", "--template=face-unlock-keyring@.service", user],
+                              capture_output=True, text=True, timeout=2).stdout.strip()
+        subprocess.run(["/usr/bin/systemctl", "start", "--no-block", name], timeout=2,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:        # must never get in the way of signing in
+        pass
+
+
 if __name__ == "__main__":
     try:
         ok = os.environ.get("PAM_TYPE") == "auth" and check(os.environ.get("PAM_USER"),
                                                             time.clock_gettime(time.CLOCK_BOOTTIME))
     except BaseException:
         ok = False
+    if ok:
+        open_keyring(os.environ["PAM_USER"])
     sys.exit(0 if ok else 1)

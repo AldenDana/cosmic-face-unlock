@@ -14,18 +14,21 @@ import os
 import pwd
 import select
 import struct
+import subprocess
 import sys
 import time
 
 ENABLED = "/etc/face-unlock/enabled"
 RUN = "/run/face-unlock"
-LEFT = 1.5        # no face for this long: the user walked away after locking
-SETTLE = 1.5      # ignore activity this soon after locking (the shortcut itself)
-IDLE = 60.0       # stop the camera after this long without a face
+IDLE = 900.0      # stop the camera after this long without a face
+CALM = 10.0       # nobody there for this long: look only a few times a second
+REST = 5.0        # pause after a failed round
+AGAIN = 60.0      # login screen: no second automatic sign-in within this time
 WRONG = 8.0       # seconds of a non-matching face that count as one failed round
 UNSURE = 0.4      # an unclear face counts this much of a non-matching one
 WAIT = 60.0       # login screen: stay loaded this long without a visitor
-ROUNDS = 5        # failed rounds before giving up until the next lock
+ROUNDS = 5        # after this many failed rounds...
+LONG_REST = 20.0  # ...the pauses get this long
 
 
 def read(path):
@@ -47,6 +50,16 @@ def slept():
     return time.clock_gettime(time.CLOCK_BOOTTIME) - time.clock_gettime(time.CLOCK_MONOTONIC)
 
 
+def suspending():
+    try:
+        r = subprocess.run(["/usr/bin/busctl", "get-property", "org.freedesktop.login1", "/org/freedesktop/login1",
+                            "org.freedesktop.login1.Manager", "PreparingForSleep"],
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=1)
+        return r.stdout.strip() == b"b true"
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def activity():
     """True on input. Raises EOFError when the lock screen is gone."""
     if not select.select([0], [], [], 0)[0]:
@@ -64,10 +77,12 @@ def send(kind, data=b""):
 
 class Scanner:
     def __init__(self, core, engine, template, clock=time.monotonic, sleep=time.sleep,
-                 screen_on=screen_on, slept=slept, activity=activity, send=send, armed=False, cam=None, hold=0.25):
+                 screen_on=screen_on, slept=slept, activity=activity, send=send, armed=True, cam=None, hold=0.25,
+                 suspending=suspending):
         self.core, self.engine, self.template = core, engine, template
         self.clock, self.sleep, self.screen_on = clock, sleep, screen_on
         self.slept, self.activity, self.send = slept, activity, send
+        self.suspending = suspending
         self.cam, self.text, self.shown, self.armed, self.hold = cam, None, False, armed, hold
 
     def say(self, text):
@@ -96,11 +111,12 @@ class Scanner:
             self.close()
 
     def loop(self):
-        core, start, nap = self.core, self.clock(), self.slept()
-        armed, paused, rounds, was_on, next_look = self.armed, False, 0, True, 0
+        core, nap = self.core, self.slept()
+        paused, resume = not self.armed, None       # resume: when a pause ends by itself
+        rounds, was_on, next_look = 0, True, 0
         self.view, check = core.View(), core.Check(self.engine, self.template)
-        face_at = fresh = start      # last time a face was seen / last wake-up
-        gone_since, wrong, last = None, 0.0, start
+        face_at = fresh = last = self.clock()       # last time a face was seen / last wake-up
+        wrong = 0.0
         while True:
             now, moved = self.clock(), self.activity()
             if now >= next_look:
@@ -115,12 +131,10 @@ class Scanner:
                 last = now
                 self.sleep(0.1)
                 continue
-            if woke or (moved and now - start > SETTLE):
-                if paused or woke or not armed:
-                    face_at = fresh = now
-                    check.reset()
-                    wrong = 0.0
-                armed, paused = True, False
+            if woke or (paused and (moved or (resume and now >= resume))):
+                face_at = fresh = now
+                check.reset()
+                wrong, paused, resume = 0.0, False, None
             if paused:
                 last = now
                 self.sleep(0.1)
@@ -139,19 +153,12 @@ class Scanner:
             now = self.clock()
             step, last = min(now - last, 0.5), now
             dark = frame.mean() < core.DARK
-            if not armed:            # only wait for the user to leave
-                if dark or self.engine.find(frame) is None:
-                    gone_since = now if gone_since is None else gone_since
-                    armed = now - gone_since >= LEFT
-                    face_at = now
-                else:
-                    gone_since = None
-                paused = now - start > IDLE
-                if paused:
-                    self.close()
-                continue
             state = "dark" if dark else check.feed(frame)
             if state == "done":
+                if self.suspending():       # do not leave the computer open while it sleeps
+                    check.reset()
+                    self.sleep(0.2)
+                    continue
                 self.say("Welcome back")
                 self.picture(frame, check.face, "ok")
                 self.sleep(self.hold)    # let the tick be seen
@@ -166,18 +173,30 @@ class Scanner:
                     self.picture(frame, None)
                 else:
                     self.hide()
+                    if now - face_at > CALM:    # nobody there: look less often, use less power
+                        self.sleep(0.25)
                 continue
+            if now - face_at > CALM:
+                wrong = 0.0
             face_at = now
             wrong += step * (1 if state == "nomatch" else UNSURE)
             bad = state == "nomatch" and wrong > 2
             self.say("Not recognised" if bad else "Look straight at the camera" if wrong > 1.2 else "Scanning your face")
             self.picture(frame, check.face, "bad" if bad else "scan")
             if wrong >= WRONG:
-                rounds, wrong, paused = rounds + 1, 0.0, True
+                rounds, wrong, paused, resume = rounds + 1, 0.0, True, now
+                resume += REST if rounds < ROUNDS else LONG_REST
                 self.close()
                 self.hide()
-                if rounds >= ROUNDS:
-                    return False
+
+
+def just_used():
+    """True if somebody was signed in by face a moment ago. Then the session has probably failed, and
+    signing in again and again would leave no way to type a password or switch off."""
+    try:
+        return 0 <= time.clock_gettime(time.CLOCK_BOOTTIME) - float(read(os.path.join(RUN, "used"))) < AGAIN
+    except ValueError:
+        return False
 
 
 def serve(core, engine, conn, cams):
@@ -197,13 +216,10 @@ def serve(core, engine, conn, cams):
     if who.pw_uid < 1000 or not os.path.exists(ENABLED):
         return False
     template = core.load_template(who.pw_name)
-    # After switching on the computer, look at once. After logging out, first wait until the user
-    # has left or touches something; otherwise logging out would log straight in again.
-    booted = os.path.join(RUN, "used")
-    first = not os.path.exists(booted)
-    open(booted, "w").close()
-    if not Scanner(core, engine, template, armed=first, cam=cams.pop() if cams else None, hold=0).run():
+    if not Scanner(core, engine, template, armed=not just_used(), cam=cams.pop() if cams else None, hold=0).run():
         return False
+    with open(os.path.join(RUN, "used"), "w") as f:
+        f.write(str(time.clock_gettime(time.CLOCK_BOOTTIME)))
     ticket = os.path.join(RUN, "ticket-" + who.pw_name)
     with open(os.open(ticket + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
         f.write(str(time.clock_gettime(time.CLOCK_BOOTTIME)))
@@ -222,7 +238,7 @@ def login():
         import core
         engine = core.Engine()
         engine.warm_up()
-        if not os.path.exists(os.path.join(RUN, "used")):       # the computer was just switched on
+        if not just_used():
             try:
                 cams.append(core.Camera())
                 cams[0].read()

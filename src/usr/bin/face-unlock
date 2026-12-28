@@ -1,5 +1,7 @@
 #!/usr/bin/python3 -I
 """Face Unlock settings window."""
+import importlib.machinery
+import importlib.util
 import json
 import os
 import pwd
@@ -20,11 +22,20 @@ import core
 
 USER = pwd.getpwuid(os.getuid()).pw_name
 ENABLED = "/etc/face-unlock/enabled"
+CRED = f"/etc/face-unlock/keyring/{USER}.cred"
 SOUNDS = "/usr/share/sounds/freedesktop/stereo/"
 
 
 def enabled():
     return os.path.exists(ENABLED)
+
+
+def opens_keyring(password):
+    """Tries the password on the keyring, so that a typing mistake is noticed now and not at the next login."""
+    loader = importlib.machinery.SourceFileLoader("keyring", os.path.join(LIB, "keyring"))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("keyring", loader))
+    loader.exec_module(module)
+    return module.unlock(password)
 
 
 def old_lock_screen():
@@ -83,13 +94,21 @@ class Window(Adw.ApplicationWindow):
         g.add(self.delrow)
         page.add(g)
 
+        g = Adw.PreferencesGroup(title="Saved passwords")
+        self.keyrow = Adw.ActionRow(title="Open the keyring too")
+        self.keybutton = Gtk.Button(valign=Gtk.Align.CENTER)
+        self.keybutton.connect("clicked", lambda *_: self.admin("keyring-delete", done="Turned off")
+                               if os.path.exists(CRED) else self.ask_password())
+        self.keyrow.add_suffix(self.keybutton)
+        g.add(self.keyrow)
+        page.add(g)
+
         g = Adw.PreferencesGroup(title="How to use it")
         g.add(Adw.ActionRow(title="On the lock screen", subtitle="Just look at the camera. "
                             "Nothing to press. You can still type your password at any time."))
-        g.add(Adw.ActionRow(title="When you lock it yourself", subtitle="Scanning starts once you have walked away, "
-                            "or when you move the mouse after a few seconds."))
-        g.add(Adw.ActionRow(title="On the login page", subtitle="The same. Afterwards an app may ask for your password once, "
-                            "to open your saved passwords."))
+        g.add(Adw.ActionRow(title="When you lock it yourself", subtitle="It looks for you straight away. "
+                            "If you stay in front of the camera, it opens again."))
+        g.add(Adw.ActionRow(title="On the login page", subtitle="The same."))
         page.add(g)
 
         view = Adw.ToolbarView(content=page)
@@ -116,6 +135,40 @@ class Window(Adw.ApplicationWindow):
         self.add.set_label("Redo" if has else "Add")
         self.testrow.set_sensitive(has)
         self.delrow.set_sensitive(has)
+        key = os.path.exists(CRED)
+        self.keyrow.set_subtitle("On. After a face sign-in, no window asks for your password" if key else
+                                 "Off. After a face sign-in, a window asks for your password once")
+        self.keybutton.set_label("Turn off" if key else "Set up")
+
+    def ask_password(self):
+        entry = Gtk.PasswordEntry(show_peek_icon=True, activates_default=True)
+        d = Adw.AlertDialog(heading="Open the keyring too", extra_child=entry,
+                            body="Type your login password once. The security chip of this computer keeps it encrypted, "
+                                 "and a face sign-in opens your saved passwords with it.")
+        d.add_response("cancel", "Cancel")
+        d.add_response("save", "Save")
+        d.set_response_appearance("save", Adw.ResponseAppearance.SUGGESTED)
+        d.set_default_response("save")
+        d.set_close_response("cancel")
+
+        def answer(_, response):
+            text = entry.get_text()
+            entry.set_text("")
+            if response == "save" and text:
+                self.save_password(text)
+        d.connect("response", answer)
+        d.present(self)
+        entry.grab_focus()
+
+    def save_password(self, text):
+        try:
+            result = opens_keyring(text)
+        except OSError:
+            result = 3
+        if result == 0:
+            self.admin("keyring-save", text, "Done. The keyring opens with your next face sign-in")
+        else:
+            self.toast("Wrong password, please try again" if result == 1 else "The keyring service does not answer")
 
     def toast(self, text):
         self.toasts.add_toast(Adw.Toast(title=text))

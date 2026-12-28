@@ -1,15 +1,17 @@
 #!/usr/bin/python3 -I
-"""Root helper, started through pkexec: save | delete | enable | disable."""
+"""Root helper, started through pkexec: save | delete | enable | disable | keyring-save | keyring-delete."""
 import json
 import math
 import os
 import pwd
+import subprocess
 import sys
 import tempfile
 
 PAM = "/etc/pam.d/cosmic-greeter"
 USERS = "/etc/face-unlock/users"
 ENABLED = "/etc/face-unlock/enabled"
+KEYRING = "/etc/face-unlock/keyring"
 # Version 1.0 added these lines to the lock screen's password rules; now they are only removed
 BEGIN, END = "# face-unlock begin", "# face-unlock end"
 
@@ -80,6 +82,17 @@ def clean(raw):
     return json.dumps({"version": 1, "faces": out})
 
 
+def seal(password):
+    """Encrypts with a key inside the security chip plus one on the disk: useless on another computer."""
+    if not password or len(password) > 1024 or "\0" in password:
+        raise SystemExit("Bad password")
+    r = subprocess.run(["/usr/bin/systemd-creds", "encrypt", "--with-key=host+tpm2", "--tpm2-pcrs=", "--name=keyring",
+                        "-", "-"], input=password.encode(), capture_output=True)
+    if r.returncode or not r.stdout:
+        raise SystemExit("The security chip did not accept it: " + (r.stderr.decode(errors="replace").strip()[-200:]))
+    return r.stdout.decode()
+
+
 def main():
     action = sys.argv[1] if len(sys.argv) == 2 else ""
     if os.geteuid() != 0:
@@ -96,14 +109,23 @@ def main():
         raise SystemExit("Start this from the Face Unlock app")
     user = pwd.getpwuid(uid)
     path = os.path.join(USERS, user.pw_name + ".json")
+    cred = os.path.join(KEYRING, user.pw_name + ".cred")
     if action == "save":
         text = clean(sys.stdin.read(200_000))
         os.makedirs(USERS, mode=0o755, exist_ok=True)
         write(path, text, 0o640, user.pw_gid)
     elif action == "delete":
         set_enabled(False)
-        if os.path.exists(path):
-            os.unlink(path)
+        for p in (path, cred):
+            if os.path.exists(p):
+                os.unlink(p)
+    elif action == "keyring-save":
+        text = seal(sys.stdin.read(2000))
+        os.makedirs(KEYRING, mode=0o755, exist_ok=True)
+        write(cred, text, 0o600)
+    elif action == "keyring-delete":
+        if os.path.exists(cred):
+            os.unlink(cred)
     elif action == "enable":
         if not os.path.exists(path):
             raise SystemExit("Add your face first")

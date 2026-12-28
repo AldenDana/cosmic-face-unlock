@@ -34,7 +34,7 @@ cosmic-greeter.service
                  └─ @include cosmic-greeter   otherwise the password, as always
 ```
 
-`cosmic-greeter.service` starts the scanner service at the same time as the login page. It loads the models and, after switching on the computer, opens the camera. Then it waits for a visitor on the socket. It ends after a successful scan or after 60 seconds without a visitor, and the socket starts it again when needed.
+`cosmic-greeter.service` starts the scanner service at the same time as the login page. It loads the models and opens the camera. Then it waits for a visitor on the socket. It ends after a successful scan or after 60 seconds without a visitor, and the socket starts it again when needed.
 
 1. The login page connects to the socket and sends the name of the selected user.
 2. The scanner sends pictures and text, as on the lock screen. When it recognises the user, it writes `/run/face-unlock/ticket-<user>` and sends `U`.
@@ -44,7 +44,13 @@ cosmic-greeter.service
 
 The login page is not trusted: it can ask for a scan, but it cannot write a ticket. `login-service` notes each start in `/run/face-unlock/starts`. From the third start within a minute it uses the original login page.
 
-The first scan after switching on starts at once. Later ones wait until the user has left the picture or touches something, so that logging out does not sign you in again.
+Every scan starts at once, except when the last sign-in by face was less than a minute ago (`/run/face-unlock/used`). Then the session has probably failed, and the page waits for the mouse or a key.
+
+## The keyring
+
+gnome-keyring opens with the password typed at login. For a face sign-in, the app can save that password: it first tries it on the keyring, then `admin keyring-save` encrypts it with `systemd-creds` (`host+tpm2`, not bound to PCRs, so firmware updates do not break it).
+
+After accepting a ticket, `login-ticket` starts `face-unlock-keyring@<user>.service` in the background. systemd decrypts the password for that one process, which runs as the user and sends it to gnome-keyring's control socket, like gnome-keyring's own PAM module.
 
 ## The patch
 
@@ -100,9 +106,10 @@ The constants at the top of `scan` control when the camera runs:
 
 | Setting | Value | Meaning |
 | --- | --- | --- |
-| `LEFT` | 1.5 s | No face for this long after locking: you have walked away, start watching for your return |
-| `SETTLE` | 1.5 s | Ignore activity this soon after locking |
-| `IDLE` | 60 s | Camera off after this long without a face |
+| `CALM` | 10 s | Nobody there for this long: look only a few times a second |
+| `IDLE` | 15 min | Camera off after this long without a face |
 | `WRONG` | 8 s | A non-matching face for this long is one failed round |
+| `REST` | 5 s | Pause after a failed round |
+| `AGAIN` | 60 s | Login page: no second automatic sign-in within this time |
 | `UNSURE` | 0.4 | An unclear face counts this much of a non-matching one |
-| `ROUNDS` | 5 | Failed rounds before it gives up until the next lock |
+| `ROUNDS`, `LONG_REST` | 5, 20 s | After this many failed rounds, the pauses get this long |

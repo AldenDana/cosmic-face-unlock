@@ -29,4 +29,19 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/face-unlock/admin</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">delete</annotate>
   </action>
+  <!-- No password window: these only touch the caller's own entry, and the app has just asked for the password -->
+  <action id="io.github.AldenDana.FaceUnlock.keyring-save">
+    <description>Let a face sign-in open your keyring</description>
+    <message>Let a face sign-in open your keyring</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>yes</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/face-unlock/admin</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">keyring-save</annotate>
+  </action>
+  <action id="io.github.AldenDana.FaceUnlock.keyring-delete">
+    <description>Stop opening your keyring after a face sign-in</description>
+    <message>Stop opening your keyring after a face sign-in</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>yes</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/face-unlock/admin</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">keyring-delete</annotate>
+  </action>
 </policyconfig>

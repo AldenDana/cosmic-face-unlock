@@ -4,7 +4,7 @@ Signs you in to [COSMIC](https://github.com/pop-os/cosmic-epoch) on Pop!_OS 24.0
 
 <p align="center"><img src="docs/scanning.png" width="760" alt="The scanning circle: a ring that fills during setup, and a node mesh over the face while unlocking"></p>
 
-- **Automatic.** The login page and the lock screen start looking for you when you come back, move the mouse or wake the screen.
+- **Automatic.** The login page and the lock screen look for you by themselves. No key, no mouse.
 - **A front view is enough.** Two clear pictures are enough.
 - **Guided setup** with three views (straight, slightly left, slightly right). A ring fills for each view, turns green and plays a sound.
 - **Offline.** Recognition runs on your computer. The app has no network code.
@@ -42,18 +42,19 @@ Lock the screen as usual, and look at the camera when you want to get back in.
 
 | Situation | What happens |
 | --- | --- |
-| You lock the screen and stay in front of it | It does not unlock again straight away. It waits until you have left the picture, or until you move the mouse or press a key more than 1.5 seconds after locking. |
+| You lock the screen and stay in front of it | It sees you and unlocks again after a moment. To keep it locked, walk away, close the lid or let it sleep. |
 | You come back | It sees you and unlocks. |
-| Nobody is there for 60 seconds | The camera switches off. The mouse, a key or waking the screen starts it again. |
+| Nobody is there | It keeps looking a few times a second. After 15 minutes the camera switches off, and the mouse, a key or waking the screen starts it again. |
+| You press Suspend | It does not unlock until the computer has woken up again. |
 | The screen is off or the lid is closed | The camera stays off. |
-| A face does not match for 8 seconds | That counts as one failed round and the camera switches off until the next mouse or key activity. After 5 rounds it stays off until the next lock. |
+| A face does not match for 8 seconds | That counts as one failed round and the camera pauses for 5 seconds. After 5 rounds the pauses last 20 seconds. The mouse or a key ends a pause. |
 | You switch the computer on | The login page looks for you at once and signs you in. |
-| You log out | The login page waits until you have left the picture, or until you move the mouse or press a key. Otherwise it would sign you in again straight away. |
+| You log out | The login page looks for you too, so it signs you in again if you stay there. If the last face sign-in was less than a minute ago, it waits for the mouse or a key, so that a broken session cannot trap you. |
 | You prefer to type | Just type your password, also during a scan. |
 
 <p align="center"><img src="docs/app.png" width="380" alt="The settings window"></p>
 
-**Saved passwords:** after signing in with your face, an app such as your browser may ask for your password once. Pop!_OS opens the keyring, where apps keep passwords, with the password you type at login, and a face cannot replace that.
+**Saved passwords:** Pop!_OS opens the keyring, where apps keep passwords, with the password you type at login. After a face sign-in there is none, so a window asks for it. To avoid that, press **Set up** next to "Open the keyring too" in the app and type your login password once. This needs a security chip (TPM 2). Do it again after changing your password.
 
 In the app, **Test** shows what the lock screen sees without changing anything, **Redo** records your face again, and **Remove** deletes your face data and switches the feature off.
 
@@ -66,6 +67,7 @@ This is a convenience feature. Know what it does and does not do:
 - Your face is stored as up to 30 lists of 128 numbers in `/etc/face-unlock/users/<you>.json`. The file belongs to root and only your own user group can read it. No pictures are saved.
 - On the lock screen, the scanner runs as your user, and only its exit code can unlock the screen.
 - On the login page, the scanner is a system service with reduced rights and no network access. It leaves a ticket that PAM accepts once, within 15 seconds. The login page itself cannot make a ticket.
+- If you set up the keyring, your login password is stored in `/etc/face-unlock/keyring/<you>.cred`, encrypted with a key inside the security chip and a second one on the disk. The file is useless on another computer. Someone with administrator rights on this one can decrypt it.
 - If anything fails (no camera, missing files, a crash in the scanner), the screen waits for the password. If the login page itself fails twice within a minute, the original one starts.
 
 **Measured** on public photos ([LFW](https://vis-www.cs.umass.edu/lfw/)), with the recognition code of version 2.1.0: 99 of 99 front-view photos of the 6 enrolled people were accepted, and 0 of 2,298 attempts by 383 other people. That is a small test with press photos. It says nothing about twins, relatives or poor light.
@@ -79,7 +81,8 @@ This is a convenience feature. Know what it does and does not do:
 | `/usr/local/bin/cosmic-greeter` | Link to a small script. Your session finds it before `/usr/bin/cosmic-greeter` and starts the patched lock screen. |
 | `cosmic-greeter.service.d/face-unlock.conf`, `face-unlock-login.socket` and `.service` in `/usr/lib/systemd/system/` | Start the login page with face unlock |
 | `/etc/pam.d/face-unlock-login` | Sign-in rules of that login page: a valid ticket, otherwise Pop!_OS's own rules |
-| `/etc/face-unlock/` | Your face data and the on/off marker |
+| `face-unlock-keyring@.service` | Opens the keyring after a face sign-in, if you set that up |
+| `/etc/face-unlock/` | Your face data, the encrypted keyring password and the on/off marker |
 
 The original `cosmic-greeter` package stays untouched. The script falls back to it when the patched copy does not start. While Face Unlock is off, the patched copy does not start the scanner.
 
@@ -97,7 +100,8 @@ This also deletes your face data. Restart the computer to get the original login
 
 | Problem | Try this |
 | --- | --- |
-| Nothing happens on the lock screen | Is the switch in the app on? Did you restart after installing? `readlink /proc/$(pgrep -u $USER cosmic-greeter)/exe` should show `/usr/lib/face-unlock/session/cosmic-greeter`. Then move the mouse a few seconds after locking. |
+| Nothing happens on the lock screen | Is the switch in the app on? Did you restart after installing? `readlink /proc/$(pgrep -u $USER cosmic-greeter)/exe` should show `/usr/lib/face-unlock/session/cosmic-greeter`. |
+| The keyring window still appears | Did you change your password? Press **Turn off** and **Set up** again. `journalctl -b -u 'face-unlock-keyring@*'` shows the reason. |
 | "The camera is not available" | Another app is using it. Close it and try again. |
 | The wrong camera is used | It picks a device named "Integrated_Webcam", otherwise `/dev/video0`. Change `camera_path()` in `/usr/lib/face-unlock/core.py`. |
 | It often does not recognise you | Press **Redo** in the light you normally sit in. |

@@ -13,5 +13,11 @@ print("ok result is byte-identical to Pop!_OS's original" if hashlib.md5(now.enc
 g=[1.0]+[0.0]*127; assert json.loads(a.clean(json.dumps({"faces":[g]})))["faces"]==[g]
 for b in ([],[g]*31,[g[:5]],[[float("nan")]*128],[[0.0]*128],"x",[["a"]*128]): assert bad(a.clean,json.dumps({"faces":b})),b
 print("ok bad face data rejected")
+class Run:
+    code,out=0,b"SEALED"
+    def run(cmd,input=None,**k): Run.cmd,Run.input=cmd,input; return type("R",(),dict(returncode=Run.code,stdout=Run.out,stderr=b"no chip"))
+real=a.subprocess; a.subprocess=Run; assert a.seal("Contrase\u00f1a")=="SEALED" and Run.input=="Contrase\u00f1a".encode() and not any("Contra" in c for c in Run.cmd); print("ok password goes to the chip through a pipe, not the command line")
+for b in ("","x"*1025,"a\0b"): assert bad(a.seal,b)
+Run.code=1; assert bad(a.seal,"x"); Run.code,Run.out=0,b""; assert bad(a.seal,"x"); a.subprocess=real; print("ok nothing is saved when the chip fails")
 shutil.rmtree(d)
 import xml.dom.minidom as x; x.parse(FU+"/share/polkit-1/actions/io.github.AldenDana.FaceUnlock.policy"); print("ok policy file valid")
