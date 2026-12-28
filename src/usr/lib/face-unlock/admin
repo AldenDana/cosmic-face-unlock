@@ -1,0 +1,116 @@
+#!/usr/bin/python3 -I
+"""Root helper, started through pkexec: save | delete | enable | disable."""
+import json
+import math
+import os
+import pwd
+import sys
+import tempfile
+
+PAM = "/etc/pam.d/cosmic-greeter"
+USERS = "/etc/face-unlock/users"
+ENABLED = "/etc/face-unlock/enabled"
+# Version 1.0 added these lines to the lock screen's password rules; now they are only removed
+BEGIN, END = "# face-unlock begin", "# face-unlock end"
+
+
+def write(path, text, mode, gid=0):
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".face-unlock-")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+            f.flush()
+            if os.geteuid() == 0:
+                os.fchown(f.fileno(), 0, gid)
+            os.fchmod(f.fileno(), mode)
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def without_block(text):
+    out, skip, n = [], False, 0
+    for line in text.splitlines():
+        if line == BEGIN:
+            if skip:
+                raise SystemExit("Unexpected lock screen settings, nothing changed")
+            skip, n = True, n + 1
+        elif line == END and skip:
+            skip = False
+        elif not skip:
+            out.append(line)
+    if skip or n > 1:
+        raise SystemExit("Unexpected lock screen settings, nothing changed")
+    return out
+
+
+def clean_pam():
+    if not os.path.exists(PAM):
+        return
+    with open(PAM) as f:
+        old = f.read()
+    new = "\n".join(without_block(old)) + "\n"
+    if BEGIN in old and new != old:
+        write(PAM, new, 0o644)
+
+
+def set_enabled(on):
+    if on:
+        os.makedirs(os.path.dirname(ENABLED), mode=0o755, exist_ok=True)
+        write(ENABLED, "", 0o644)
+    elif os.path.exists(ENABLED):
+        os.unlink(ENABLED)
+
+
+def clean(raw):
+    faces = json.loads(raw)["faces"]
+    if not isinstance(faces, list) or not 1 <= len(faces) <= 30:
+        raise SystemExit("Bad face data")
+    out = []
+    for face in faces:
+        if not isinstance(face, list) or len(face) != 128:
+            raise SystemExit("Bad face data")
+        face = [float(x) for x in face]
+        if not all(math.isfinite(x) and abs(x) <= 1.01 for x in face) or not 0.9 < math.hypot(*face) < 1.1:
+            raise SystemExit("Bad face data")
+        out.append(face)
+    return json.dumps({"version": 1, "faces": out})
+
+
+def main():
+    action = sys.argv[1] if len(sys.argv) == 2 else ""
+    if os.geteuid() != 0:
+        raise SystemExit("Needs administrator rights")
+    if action == "disable":
+        return set_enabled(False)
+    if action == "migrate":      # package upgrade from 1.0
+        with open(PAM) as f:
+            was_on = BEGIN in f.read()
+        clean_pam()
+        return set_enabled(True) if was_on else None
+    uid = int(os.environ.get("PKEXEC_UID", "0"))
+    if uid < 1000:
+        raise SystemExit("Start this from the Face Unlock app")
+    user = pwd.getpwuid(uid)
+    path = os.path.join(USERS, user.pw_name + ".json")
+    if action == "save":
+        text = clean(sys.stdin.read(200_000))
+        os.makedirs(USERS, mode=0o755, exist_ok=True)
+        write(path, text, 0o640, user.pw_gid)
+    elif action == "delete":
+        set_enabled(False)
+        if os.path.exists(path):
+            os.unlink(path)
+    elif action == "enable":
+        if not os.path.exists(path):
+            raise SystemExit("Add your face first")
+        set_enabled(True)
+    else:
+        raise SystemExit("Unknown action")
+
+
+if __name__ == "__main__":
+    main()

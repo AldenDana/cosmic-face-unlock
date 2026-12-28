@@ -1,0 +1,195 @@
+#!/usr/bin/python3 -I
+"""Started by the lock screen while the session is locked.
+
+Watches for the user and exits with 0 only after a matching face.
+stdout: messages of 1 type byte + 4 length bytes + data (F picture, T text, H hide).
+stdin:  one byte per mouse or keyboard activity; closed when the lock screen goes away.
+"""
+import glob
+import os
+import pwd
+import struct
+import sys
+import time
+
+ENABLED = "/etc/face-unlock/enabled"
+LEFT = 1.5        # no face for this long: the user walked away after locking
+SETTLE = 3.0      # ignore activity this soon after locking (the shortcut itself)
+IDLE = 60.0       # stop the camera after this long without a face
+WRONG = 8.0       # seconds of a non-matching face that count as one failed round
+UNSURE = 0.4      # an unclear face counts this much of a non-matching one
+ROUNDS = 5        # failed rounds before giving up until the next lock
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def screen_on():
+    if any("closed" in read(p) for p in glob.glob("/proc/acpi/button/lid/*/state")):
+        return False
+    states = [read(p) for p in glob.glob("/sys/class/drm/card*-*/dpms")]
+    return "On" in states or not states
+
+
+def slept():
+    return time.clock_gettime(time.CLOCK_BOOTTIME) - time.clock_gettime(time.CLOCK_MONOTONIC)
+
+
+def activity():
+    """True on input. Raises EOFError when the lock screen is gone."""
+    try:
+        data = os.read(0, 4096)
+    except BlockingIOError:
+        return False
+    if not data:
+        raise EOFError
+    return True
+
+
+def send(kind, data=b""):
+    out = memoryview(kind + struct.pack("<I", len(data)) + data)
+    while out:
+        out = out[os.write(1, out):]
+
+
+class Scanner:
+    def __init__(self, core, engine, template, clock=time.monotonic, sleep=time.sleep,
+                 screen_on=screen_on, slept=slept, activity=activity, send=send):
+        self.core, self.engine, self.template = core, engine, template
+        self.clock, self.sleep, self.screen_on = clock, sleep, screen_on
+        self.slept, self.activity, self.send = slept, activity, send
+        self.cam, self.text, self.shown = None, None, False
+
+    def say(self, text):
+        if text != self.text:
+            self.text = text
+            self.send(b"T", text.encode())
+
+    def hide(self):
+        if self.shown or self.text:
+            self.send(b"H")
+        self.shown, self.text = False, None
+
+    def picture(self, frame, face, state="scan"):
+        self.shown = True
+        self.send(b"F", self.view.draw(frame, face, state).tobytes())
+
+    def close(self):
+        if self.cam:
+            self.cam.close()
+        self.cam = None
+
+    def run(self):
+        try:
+            return self.loop()
+        finally:
+            self.close()
+
+    def loop(self):
+        core, start, nap = self.core, self.clock(), self.slept()
+        armed, paused, rounds, was_on, next_look = False, False, 0, True, 0
+        self.view, check = core.View(), core.Check(self.engine, self.template)
+        face_at = fresh = start      # last time a face was seen / last wake-up
+        gone_since, wrong, last = None, 0.0, start
+        while True:
+            now, moved = self.clock(), self.activity()
+            if now >= next_look:     # screen state changes slowly, look twice a second
+                next_look, on = now + 0.5, self.screen_on()
+            woke = on and not was_on
+            if self.slept() - nap > 1:
+                nap, woke = self.slept(), True
+            was_on = on
+            if not on:
+                self.close()
+                self.hide()
+                last = now
+                self.sleep(0.25)
+                continue
+            if woke or (moved and now - start > SETTLE):
+                if paused or woke or not armed:
+                    face_at = fresh = now
+                    check.reset()
+                    wrong = 0.0
+                armed, paused = True, False
+            if paused:
+                last = now
+                self.sleep(0.1)
+                continue
+            if self.cam is None:
+                try:
+                    self.cam = core.Camera()
+                except OSError:      # used by another app, try again
+                    last = now
+                    self.sleep(1.0)
+                    continue
+            frame = self.cam.read()
+            if frame is None:
+                self.sleep(0.05)
+                continue
+            now = self.clock()
+            step, last = min(now - last, 0.5), now
+            dark = frame.mean() < core.DARK
+            if not armed:            # only wait for the user to leave
+                if dark or self.engine.find(frame) is None:
+                    gone_since = now if gone_since is None else gone_since
+                    armed = now - gone_since >= LEFT
+                    face_at = now
+                else:
+                    gone_since = None
+                paused = now - start > IDLE
+                if paused:
+                    self.close()
+                continue
+            state = "dark" if dark else check.feed(frame)
+            if state == "done":
+                self.say("Welcome back")
+                self.picture(frame, check.face, "ok")
+                self.sleep(0.45)
+                return True
+            if state in ("dark", "noface"):
+                if now - face_at > IDLE:
+                    paused = True
+                    self.close()
+                    self.hide()
+                elif now - fresh < 4 or now - face_at < 1.5:
+                    self.say("Too dark to see your face" if dark else "Looking for you")
+                    self.picture(frame, None)
+                else:
+                    self.hide()
+                continue
+            face_at = now
+            wrong += step * (1 if state == "nomatch" else UNSURE)
+            bad = state == "nomatch" and wrong > 2
+            self.say("Not recognised" if bad else "Look straight at the camera" if wrong > 1.2 else "Scanning your face")
+            self.picture(frame, check.face, "bad" if bad else "scan")
+            if wrong >= WRONG:
+                rounds, wrong, paused = rounds + 1, 0.0, True
+                self.close()
+                self.hide()
+                if rounds >= ROUNDS:
+                    return False
+
+
+def main():
+    uid = os.getuid()
+    if uid == 0 or not os.path.exists(ENABLED):
+        return 1
+    os.dup2(os.open(os.devnull, os.O_WRONLY), 2)
+    os.set_blocking(0, False)
+    sys.path.insert(0, "/usr/lib/face-unlock")
+    import core
+    template = core.load_template(pwd.getpwuid(uid).pw_name)
+    return 0 if Scanner(core, core.Engine(), template).run() else 1
+
+
+if __name__ == "__main__":
+    try:
+        code = main()
+    except BaseException:
+        code = 1
+    sys.exit(code)

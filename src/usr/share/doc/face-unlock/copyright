@@ -1,0 +1,11 @@
+Face Unlock for the COSMIC lock screen
+https://github.com/AldenDana/cosmic-face-unlock
+Copyright 2026 AldenDana. GPL-3.0-only, see /usr/share/common-licenses/GPL-3.
+
+Ideas adapted from Howdy (MIT, see LICENSE.howdy).
+models/detect.onnx:    YuNet 2022mar from OpenCV Zoo (MIT, see LICENSE.yunet).
+models/recognise.onnx: SFace 2021dec from OpenCV Zoo (Apache-2.0, see LICENSE.sface).
+
+session/cosmic-greeter: patched copy of System76's cosmic-greeter, GPL-3.0-only.
+Source: https://github.com/pop-os/cosmic-greeter at commit 55719f95d277c1b2b00aee866dd4aa7ef2fb193e
+plus cosmic-greeter.patch in this folder.

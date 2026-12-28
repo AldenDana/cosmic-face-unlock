@@ -1,0 +1,7 @@
+/build/
+/out/
+/pamdev/
+/tests/data/
+/src/usr/lib/face-unlock/models/*.onnx
+*.deb
+__pycache__/

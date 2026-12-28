@@ -1,0 +1,21 @@
+# Changelog
+
+## 2.2.0 (2026-12-28)
+First public version.
+- New application ID, licence files for the models, documentation and build scripts.
+
+## 2.1.1
+- Setup needs a much smaller turn, measured from the user's own straight view.
+- A sound for each finished view, and the next instruction waits until the user looks back.
+
+## 2.1.0
+- A front view is enough to unlock; the head turn was removed.
+- Guided setup with three views and a ring that fills and turns green.
+- Node mesh in place of the sweeping line.
+
+## 2.0.0
+- Automatic scanning on the lock screen with a live picture, in a patched copy of `cosmic-greeter`.
+- No more changes to PAM files. Upgrading removes the ones from version 1.
+
+## 1.0.0
+- Face unlock through PAM, started with a key press.

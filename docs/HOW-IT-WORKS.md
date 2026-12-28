@@ -1,0 +1,79 @@
+# How it works
+
+```
+cosmic-session
+  └─ cosmic-greeter            found through PATH in /usr/local/bin
+       └─ lock-screen          script: patched copy or original?
+            └─ session/cosmic-greeter     the patched lock screen
+                 ├─ PAM password prompt   unchanged, always active
+                 └─ scan                  started on every lock, killed on unlock
+```
+
+## The parts
+
+| File | Role |
+| --- | --- |
+| `lock-screen` | Starts the patched lock screen only for a normal user (uid 1000 or higher), when `/etc/face-unlock/enabled` exists and the patched program answers `--version`. In every other case it starts `/usr/bin/cosmic-greeter`. |
+| `session/cosmic-greeter` | `cosmic-greeter` with [`cosmic-greeter.patch`](../patches/cosmic-greeter.patch). |
+| `scan` | Watches the camera and decides. Runs as the user and refuses to run as root. |
+| `core.py` | Camera, detection, recognition, guided setup and all drawing. Shared by the app and the scanner. |
+| `admin` | Small root helper, started through `pkexec`: `save`, `delete`, `enable`, `disable`, and `migrate` for upgrades from version 1. It checks all face data before writing it. |
+| `face-unlock` | The GTK 4 settings app. |
+
+## The lock screen patch
+
+The patch is small on purpose. The lock screen knows nothing about faces: it starts a helper, shows the pictures and text the helper sends, and unlocks if the helper exits with 0. If `/usr/lib/face-unlock/scan` does not exist, it behaves like the original.
+
+- `src/face.rs` starts the helper, reads its messages and tells it about user activity (at most twice a second).
+- `src/locker.rs` runs it next to the password prompt and shows the picture in place of the user icon.
+
+One trap for anyone changing the layout: `Column::push` in libcosmic's iced drops children with a fixed size of 0, and iced matches widget state by position. If the number of elements above the password field changes, the field gets another widget's state and the lock screen panics. That is why the hidden user name keeps a height of 1 pixel.
+
+## Scanner protocol
+
+**Scanner to lock screen (stdout):** 1 type byte, 4 bytes length (little endian), data.
+
+| Type | Data |
+| --- | --- |
+| `F` | A square RGBA picture, 280 × 280 |
+| `T` | UTF-8 text to show under the password field |
+| `H` | Empty. Hide picture and text. |
+
+**Lock screen to scanner (stdin):** one byte for each mouse, touch or keyboard activity. No key contents are sent. End of file means the lock screen is gone, and the scanner stops.
+
+**Exit code:** 0 means recognised. Anything else leaves the screen locked.
+
+## Recognition
+
+1. YuNet finds the largest face and five points: eyes, nose, mouth corners.
+2. SFace turns the aligned face into 128 numbers.
+3. These are compared with your saved samples (cosine similarity, best match counts).
+
+| Setting in `core.py` | Value | Meaning |
+| --- | --- | --- |
+| `MATCH` | 0.50 | A frame counts as you from here. OpenCV's own suggestion for SFace is 0.363; this is stricter. |
+| `SAME` | 0.36 | Below this, all counted frames are dropped. |
+| `GOOD_FRAMES`, `WINDOW` | 5 of 8 | This many of the latest frames must match. |
+
+A face that jumps to another place in the picture also starts the count again.
+
+## Setup
+
+The app collects 8 samples from each of three views. How far your head is turned is read from the position of the nose between the eyes, measured from your own straight view. A turn of roughly 8 degrees is enough. After a side view it waits until you look back at the screen, or for 4 seconds, before it asks for the next one.
+
+## The mesh
+
+The mesh is decoration, and recognition does not use it. It is a fixed 3D face of 70 nodes, fitted to the five detected points, so that it turns with your head.
+
+## Timing
+
+The constants at the top of `scan` control when the camera runs:
+
+| Setting | Value | Meaning |
+| --- | --- | --- |
+| `LEFT` | 1.5 s | No face for this long after locking: you have walked away, start watching for your return |
+| `SETTLE` | 3 s | Ignore activity this soon after locking |
+| `IDLE` | 60 s | Camera off after this long without a face |
+| `WRONG` | 8 s | A non-matching face for this long is one failed round |
+| `UNSURE` | 0.4 | An unclear face counts this much of a non-matching one |
+| `ROUNDS` | 5 | Failed rounds before it gives up until the next lock |

@@ -1,0 +1,231 @@
+#!/usr/bin/python3 -I
+"""Face Unlock settings window."""
+import json
+import os
+import pwd
+import subprocess
+import sys
+import threading
+
+import gi
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+
+LIB = "/usr/lib/face-unlock"
+if os.path.basename(os.path.dirname(os.path.realpath(__file__))) == "bin" and not os.path.isdir(LIB):
+    LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "../lib/face-unlock")
+sys.path.insert(0, LIB)
+import core
+
+USER = pwd.getpwuid(os.getuid()).pw_name
+ENABLED = "/etc/face-unlock/enabled"
+SOUNDS = "/usr/share/sounds/freedesktop/stereo/"
+
+
+def enabled():
+    return os.path.exists(ENABLED)
+
+
+def play(name):
+    """So that the user need not watch the screen while turning their head."""
+    try:
+        subprocess.Popen(["/usr/bin/pw-play", SOUNDS + name + ".oga"], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+class Window(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="Face Unlock", default_width=520, default_height=640)
+        self.stop, self.busy, self.loading = threading.Event(), False, False
+        self.toasts = Adw.ToastOverlay()
+        self.nav = Adw.NavigationView()
+        self.toasts.set_child(self.nav)
+        self.set_content(self.toasts)
+        page = Adw.PreferencesPage()
+
+        g = Adw.PreferencesGroup(description="Unlock the lock screen by looking at the camera. "
+                                 "Your face data stays on this computer.")
+        self.switch = Adw.SwitchRow(title="Unlock with your face")
+        self.switch.connect("notify::active", self.on_switch)
+        g.add(self.switch)
+        page.add(g)
+
+        g = Adw.PreferencesGroup(title="Your face")
+        self.face = Adw.ActionRow(title="Face")
+        self.add = Gtk.Button(valign=Gtk.Align.CENTER)
+        self.add.connect("clicked", lambda *_: self.capture(True))
+        self.face.add_suffix(self.add)
+        g.add(self.face)
+        self.testrow = Adw.ActionRow(title="Test", subtitle="Check that you are recognised")
+        b = Gtk.Button(label="Test", valign=Gtk.Align.CENTER)
+        b.connect("clicked", lambda *_: self.capture(False))
+        self.testrow.add_suffix(b)
+        g.add(self.testrow)
+        self.delrow = Adw.ActionRow(title="Remove face data", subtitle="Also turns face unlock off")
+        b = Gtk.Button(label="Remove", valign=Gtk.Align.CENTER, css_classes=["destructive-action"])
+        b.connect("clicked", lambda *_: self.admin("delete", done="Face data removed"))
+        self.delrow.add_suffix(b)
+        g.add(self.delrow)
+        page.add(g)
+
+        g = Adw.PreferencesGroup(title="How to use it")
+        g.add(Adw.ActionRow(title="On the lock screen", subtitle="Just look at the camera. "
+                            "Nothing to press. You can still type your password at any time."))
+        g.add(Adw.ActionRow(title="When you lock it yourself", subtitle="Scanning starts once you have walked away, "
+                            "or when you move the mouse after a few seconds."))
+        g.add(Adw.ActionRow(title="After a restart", subtitle="The first login always needs your password."))
+        page.add(g)
+
+        view = Adw.ToolbarView(content=page)
+        view.add_top_bar(Adw.HeaderBar())
+        self.nav.add(Adw.NavigationPage(child=view, title="Face Unlock"))
+        self.nav.connect("popped", lambda *_: self.stop.set())
+        self.connect("close-request", lambda *_: self.stop.set())
+        self.refresh()
+
+    def refresh(self):
+        has = os.path.exists(core.template_path(USER))
+        self.loading = True
+        self.switch.set_active(enabled())
+        self.loading = False
+        self.switch.set_sensitive(has or enabled())
+        self.switch.set_subtitle("" if has else "Add your face first")
+        self.face.set_subtitle("Added" if has else "Not set up")
+        self.add.set_label("Redo" if has else "Add")
+        self.testrow.set_sensitive(has)
+        self.delrow.set_sensitive(has)
+
+    def toast(self, text):
+        self.toasts.add_toast(Adw.Toast(title=text))
+
+    def on_switch(self, *_):
+        if self.loading:
+            return
+        if self.switch.get_active():
+            self.capture(False, then_enable=True)   # must recognise you before it is switched on
+        else:
+            self.admin("disable", done="Face unlock is off")
+
+    def admin(self, action, data=None, done=""):
+        if self.busy:
+            return
+        self.busy = True
+
+        def work():
+            try:
+                r = subprocess.run(["/usr/bin/pkexec", "/usr/lib/face-unlock/admin", action],
+                                   input=data or "", text=True, capture_output=True)
+                ok, err = r.returncode == 0, r.stderr.strip().splitlines()
+                msg = done if ok else ("Cancelled" if r.returncode in (126, 127) else (err[-1] if err else "Failed"))
+            except OSError as e:
+                msg = str(e)
+            GLib.idle_add(finish, msg)
+
+        def finish(msg):
+            self.busy = False
+            self.refresh()
+            self.toast(msg)
+        threading.Thread(target=work, daemon=True).start()
+
+    def capture(self, enrol, then_enable=False):
+        if self.busy:
+            return
+        self.busy = True
+        stop = self.stop = threading.Event()
+        pic = Gtk.Picture(vexpand=True, content_fit=Gtk.ContentFit.SCALE_DOWN)
+        label = Gtk.Label(label="Starting the camera…", wrap=True, css_classes=["title-2"])
+        hint = Gtk.Label(label=" ", css_classes=["dim-label"])
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=12, margin_bottom=24,
+                      margin_start=24, margin_end=24)
+        for w in (pic, label, hint):
+            box.append(w)
+        view = Adw.ToolbarView(content=box)
+        view.add_top_bar(Adw.HeaderBar())
+        self.nav.push(Adw.NavigationPage(child=view, title="Add your face" if enrol else "Test"))
+
+        def show(tex, text, h):
+            if not stop.is_set():
+                pic.set_paintable(tex)
+                label.set_label(text)
+                hint.set_label(h or " ")
+
+        def work():
+            cam, result, msg, before = None, None, "", "scan"
+            try:
+                engine, view = core.Engine(), core.View(360)
+                cam = core.Camera()
+                job = core.Enrol(engine) if enrol else core.Check(engine, core.load_template(USER))
+                end = GLib.get_monotonic_time() + (90 if enrol else 15) * 1_000_000
+                while not stop.is_set() and result is None:
+                    if GLib.get_monotonic_time() > end:
+                        msg = "Not finished in time, please try again" if enrol else "Not recognised"
+                        break
+                    frame = cam.read()
+                    if frame is None:
+                        continue
+                    if enrol:
+                        h = job.feed(frame) or job.tip
+                        text, look = job.text, job.state
+                        if look != before and look != "scan":
+                            play("complete" if look == "ok" else "message")
+                        before = look
+                        if job.finished:
+                            result = job.data()
+                    else:
+                        dark = frame.mean() < core.DARK
+                        state = "dark" if dark else job.feed(frame)
+                        text = "Scanning your face" if state == "match" else "Look at the camera"
+                        h = {"dark": "Too dark, add some light", "noface": "No face found",
+                             "nomatch": "Face not recognised"}.get(state)
+                        look = "ok" if state == "done" else "bad" if state == "nomatch" else "scan"
+                        if state == "done":
+                            result = True
+                    rgba = view.draw(frame, None if h and "dark" in h else job.face, look,
+                                     progress=job.progress if enrol else None, side=job.side if enrol else 0)
+                    tex = Gdk.MemoryTexture.new(view.n, view.n, Gdk.MemoryFormat.R8G8B8A8,
+                                                GLib.Bytes.new(rgba.tobytes()), view.n * 4)
+                    GLib.idle_add(show, tex, ("Done" if enrol else "Recognised") if result else text, h)
+                    if result:
+                        stop.wait(1.2)      # let the tick be seen
+            except OSError:
+                msg = "The camera is not available. Is another app using it?"
+            except Exception as e:
+                msg = f"Something went wrong: {e}"
+            finally:
+                if cam:
+                    cam.close()
+            GLib.idle_add(finish, result, msg)
+
+        def finish(result, msg):
+            self.busy = False
+            left = stop.is_set()
+            stop.set()
+            if not left:
+                self.nav.pop()
+            self.refresh()
+            if left:
+                return
+            if result is None:
+                self.toast(msg)
+            elif enrol:
+                self.admin("save", json.dumps(result), "Face added")
+            elif then_enable:
+                self.admin("enable", done="Face unlock is on")
+            else:
+                self.toast("Recognised")
+        threading.Thread(target=work).start()   # not daemon: let the camera close cleanly on exit
+
+
+class App(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id="io.github.AldenDana.FaceUnlock", flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+
+    def do_activate(self):
+        (self.get_active_window() or Window(self)).present()
+
+
+if __name__ == "__main__":
+    sys.exit(App().run(sys.argv))

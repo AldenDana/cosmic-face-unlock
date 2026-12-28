@@ -1,0 +1,9 @@
+#!/bin/sh
+# Installed as /usr/local/bin/cosmic-greeter, which the desktop session finds first.
+# Only a normal user's session gets the face unlock version; the login screen and
+# every problem case use the original from Pop!_OS.
+own=/usr/lib/face-unlock/session/cosmic-greeter
+if [ "$(id -u)" -ge 1000 ] && [ -e /etc/face-unlock/enabled ] && "$own" --version >/dev/null 2>&1; then
+    exec "$own" "$@"
+fi
+exec /usr/bin/cosmic-greeter "$@"
