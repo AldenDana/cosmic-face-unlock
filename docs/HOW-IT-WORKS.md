@@ -13,9 +13,9 @@ cosmic-session
 
 | File | Role |
 | --- | --- |
-| `lock-screen` | Starts the patched lock screen only for a normal user (uid 1000 or higher), when `/etc/face-unlock/enabled` exists and the patched program answers `--version`. In every other case it starts `/usr/bin/cosmic-greeter`. |
+| `lock-screen` | Starts the patched lock screen only for a normal user (uid 1000 or higher), when the patched program answers `--version`. In every other case it starts `/usr/bin/cosmic-greeter`. |
 | `session/cosmic-greeter` | `cosmic-greeter` with [`cosmic-greeter.patch`](../patches/cosmic-greeter.patch). |
-| `scan` | Watches the camera and decides. Runs as the user and refuses to run as root. |
+| `scan` | Watches the camera and decides. Runs as the user and refuses to run as root or without `/etc/face-unlock/enabled`. |
 | `core.py` | Camera, detection, recognition, guided setup and all drawing. Shared by the app and the scanner. |
 | `admin` | Small root helper, started through `pkexec`: `save`, `delete`, `enable`, `disable`, and `migrate` for upgrades from version 1. It checks all face data before writing it. |
 | `face-unlock` | The GTK 4 settings app. |

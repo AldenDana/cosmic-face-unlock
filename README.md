@@ -32,7 +32,7 @@ You need Pop!_OS 24.04 with COSMIC, a 64-bit Intel or AMD computer, and a webcam
 
 3. Open **Face Unlock** from the launcher, press **Add** and follow the ring. Keep your sound on: you hear when each view is done.
 4. Switch on **Unlock with your face**. It checks that it recognises you first.
-5. **Log out and back in once**, so that your session starts the new lock screen.
+5. **Log out and back in once**, so that your session starts the new lock screen. After that, switching on and off works from the next lock.
 
 It conflicts with the `howdy` package, so remove that first if you have it.
 
@@ -74,7 +74,7 @@ This is a convenience feature. Know what it does and does not do:
 | `/usr/local/bin/cosmic-greeter` | Link to a small script. Your session finds it before `/usr/bin/cosmic-greeter` and starts the patched lock screen. |
 | `/etc/face-unlock/` | Your face data and the on/off marker |
 
-The original `cosmic-greeter` package stays untouched. The script falls back to it when Face Unlock is off or when the patched copy does not start.
+The original `cosmic-greeter` package stays untouched. The script falls back to it when the patched copy does not start. While Face Unlock is off, the patched copy does not start the scanner.
 
 **COSMIC updates:** the patched copy does not update together with COSMIC. After an update of `cosmic-greeter`, this package may need a new build, see [Building](docs/BUILDING.md#moving-to-a-newer-cosmic-greeter).
 
@@ -90,7 +90,7 @@ This also deletes your face data. Log out and back in to get the original lock s
 
 | Problem | Try this |
 | --- | --- |
-| Nothing happens on the lock screen | Did you log out and in after installing? `readlink /proc/$(pgrep -u $USER cosmic-greeter)/exe` should show `/usr/lib/face-unlock/session/cosmic-greeter`. Then move the mouse a few seconds after locking. |
+| Nothing happens on the lock screen | Is the switch in the app on? Did you log out and in after installing? `readlink /proc/$(pgrep -u $USER cosmic-greeter)/exe` should show `/usr/lib/face-unlock/session/cosmic-greeter`. Then move the mouse a few seconds after locking. |
 | "The camera is not available" | Another app is using it. Close it and try again. |
 | The wrong camera is used | It picks a device named "Integrated_Webcam", otherwise `/dev/video0`. Change `camera_path()` in `/usr/lib/face-unlock/core.py`. |
 | It often does not recognise you | Press **Redo** in the light you normally sit in. |

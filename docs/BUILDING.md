@@ -40,6 +40,7 @@ LFW=/path/to/lfw_funneled sh tests/run.sh photos
 | --- | --- |
 | `t_live` | Owner accepted, other people refused |
 | `view` | Draws all states of the scanning picture to `out/test/view.png` |
+| `t_window` | The settings window without a camera: stray key presses, reminders. Run it like `t_gui`. |
 | `t_gui` | Clicks through the settings app. Run it by hand on a display, with `FU`, `LFW` and `OUT` set as in `run.sh`. |
 
 ### Test the lock screen without your webcam

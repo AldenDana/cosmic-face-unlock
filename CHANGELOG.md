@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.1 (2026-12-28)
+- A stray key press while the window opens can no longer turn face unlock off.
+- Each password window says what it is for, for example "turn face unlock OFF".
+- Switching on or off works from the next lock. Before, it needed a new session.
+- The app says so when you still need to log out and in after installing.
+
 ## 2.2.0 (2026-12-28)
 First public version.
 - New application ID, licence files for the models, documentation and build scripts.

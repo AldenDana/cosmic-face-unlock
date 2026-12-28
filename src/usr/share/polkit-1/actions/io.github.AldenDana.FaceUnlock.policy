@@ -1,10 +1,32 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
-  <action id="io.github.AldenDana.FaceUnlock.admin">
-    <description>Change face unlock</description>
-    <message>Enter your password to change face unlock</message>
+  <action id="io.github.AldenDana.FaceUnlock.save">
+    <description>Save a face</description>
+    <message>Enter your password to save your face</message>
     <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin</allow_active></defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/face-unlock/admin</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">save</annotate>
+  </action>
+  <action id="io.github.AldenDana.FaceUnlock.enable">
+    <description>Turn face unlock on</description>
+    <message>Enter your password to turn face unlock ON</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/face-unlock/admin</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">enable</annotate>
+  </action>
+  <action id="io.github.AldenDana.FaceUnlock.disable">
+    <description>Turn face unlock off</description>
+    <message>Enter your password to turn face unlock OFF</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/face-unlock/admin</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">disable</annotate>
+  </action>
+  <action id="io.github.AldenDana.FaceUnlock.delete">
+    <description>Delete face data</description>
+    <message>Enter your password to DELETE your face data and turn face unlock off</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/face-unlock/admin</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">delete</annotate>
   </action>
 </policyconfig>

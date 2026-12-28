@@ -10,4 +10,4 @@ install -D -s out/greeter-prod build/$L/session/cosmic-greeter
 cp patches/cosmic-greeter.patch build/usr/share/doc/face-unlock/
 find build -type d -exec chmod 755 {} +; find build -type f -exec chmod 644 {} +
 (cd build; chmod 755 DEBIAN/p* usr/bin/face-unlock $L/scan $L/admin $L/lock-screen $L/session/cosmic-greeter)
-dpkg-deb -Zgzip --root-owner-group --build build "face-unlock_${V}_amd64.deb"; rm -rf build
+dpkg-deb -Zgzip -z${LEVEL:-6} --root-owner-group --build build "face-unlock_${V}_amd64.deb"; rm -rf build

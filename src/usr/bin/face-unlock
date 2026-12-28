@@ -27,6 +27,18 @@ def enabled():
     return os.path.exists(ENABLED)
 
 
+def old_lock_screen():
+    """True while this session still runs the original lock screen (started before the installation)."""
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            if os.stat("/proc/" + pid).st_uid == os.getuid() and \
+                    os.readlink(f"/proc/{pid}/exe").split(" ")[0] == "/usr/bin/cosmic-greeter":
+                return True
+        except OSError:
+            pass
+    return False
+
+
 def play(name):
     """So that the user need not watch the screen while turning their head."""
     try:
@@ -81,18 +93,24 @@ class Window(Adw.ApplicationWindow):
 
         view = Adw.ToolbarView(content=page)
         view.add_top_bar(Adw.HeaderBar())
+        self.banner = Adw.Banner(title="Log out and back in once to finish setting up")
+        view.add_top_bar(self.banner)
         self.nav.add(Adw.NavigationPage(child=view, title="Face Unlock"))
         self.nav.connect("popped", lambda *_: self.stop.set())
         self.connect("close-request", lambda *_: self.stop.set())
+        # Without this the switch has the focus, and a stray key press turns face unlock off
+        self.connect("map", lambda *_: GLib.idle_add(self.set_focus, None))
         self.refresh()
 
     def refresh(self):
         has = os.path.exists(core.template_path(USER))
         self.loading = True
         self.switch.set_active(enabled())
+        self.banner.set_revealed(enabled() and old_lock_screen())
         self.loading = False
         self.switch.set_sensitive(has or enabled())
-        self.switch.set_subtitle("" if has else "Add your face first")
+        self.switch.set_subtitle(("On" if enabled() else "Off, the lock screen only takes your password")
+                                 if has else "Add your face first")
         self.face.set_subtitle("Added" if has else "Not set up")
         self.add.set_label("Redo" if has else "Add")
         self.testrow.set_sensitive(has)
